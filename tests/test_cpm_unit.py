@@ -12,6 +12,7 @@ from pycmkr.cli import (
     _default_project_config,
     DEFAULT_DEPENDENCY_FILE,
 )
+from support import make_manager
 
 def test_validate_dependencies_basic():
     deps = {
@@ -84,26 +85,20 @@ def test_render_cmakelists_cpm(tmp_path):
     assert 'function(cpm_fn name git_url)' in output
     assert 'cpm_fn("fmt" "https://github.com/fmtlib/fmt.git" GIT_TAG "10.0.0")' in output
 
-def test_add_cpm_dependency_file_update(tmp_path, monkeypatch):
+def test_add_cpm_dependency_file_update(tmp_path):
     dep_file = tmp_path / "dependencies.cmake"
-    
-    # Mock config_manager
-    class MockManager:
-        dependency_file_resolved = dep_file
-        dependency_file = dep_file
-        dependency_local_function = "project_add_local_dependency"
-        dependency_fetch_function = "project_add_fetch_dependency"
-        dependency_cpm_function = "project_add_cpm_dependency"
-        project_root = tmp_path
-    
-    monkeypatch.setattr("pycmkr.cli.config_manager", MockManager())
-    monkeypatch.setattr("pycmkr.cli._dependency_file_path", lambda: dep_file)
-    
-    res = _add_cpm_dependency("mylib", "https://github.com/user/mylib.git", git_tag="v1.0")
+    manager = make_manager(tmp_path, dep_file)
+
+    res = _add_cpm_dependency(
+        manager, "mylib", "https://github.com/user/mylib.git", git_tag="v1.0"
+    )
     assert res == 0
-    
+
     contents = dep_file.read_text()
-    assert 'project_add_cpm_dependency("mylib" "https://github.com/user/mylib.git" GIT_TAG "v1.0")' in contents
+    assert (
+        'project_add_cpm_dependency("mylib" "https://github.com/user/mylib.git" GIT_TAG "v1.0")'
+        in contents
+    )
 
 
 LEGACY_CMAKELISTS = "\n".join(
@@ -204,11 +199,10 @@ def test_cpm_add_migrates_legacy_bootstrap_once(tmp_path):
     project_dir.mkdir()
     cmake_path = project_dir / "CMakeLists.txt"
     cmake_path.write_text(LEGACY_CMAKELISTS, encoding="utf-8")
-    main.config_manager.set_project_root(project_dir)
-    main.config_manager.set_dependency_file_resolved(project_dir / "dependencies.cmake")
+    manager = make_manager(project_dir, project_dir / "dependencies.cmake")
 
     assert (
-        _add_cpm_dependency("json", "https://github.com/nlohmann/json.git") == 0
+        _add_cpm_dependency(manager, "json", "https://github.com/nlohmann/json.git") == 0
     )
 
     migrated = cmake_path.read_text(encoding="utf-8")
@@ -225,7 +219,7 @@ def test_cpm_add_migrates_legacy_bootstrap_once(tmp_path):
     )
 
     snapshot = cmake_path.read_bytes()
-    assert _add_cpm_dependency("fmt", "https://github.com/fmtlib/fmt.git") == 0
+    assert _add_cpm_dependency(manager, "fmt", "https://github.com/fmtlib/fmt.git") == 0
     assert cmake_path.read_bytes() == snapshot
 
 
@@ -240,10 +234,9 @@ def test_cpm_add_leaves_custom_cmake_untouched(tmp_path, capsys):
         'include("${CMAKE_CURRENT_LIST_DIR}/cmake/CPM.cmake")\n'
     )
     cmake_path.write_text(custom, encoding="utf-8")
-    main.config_manager.set_project_root(project_dir)
-    main.config_manager.set_dependency_file_resolved(project_dir / "dependencies.cmake")
+    manager = make_manager(project_dir, project_dir / "dependencies.cmake")
 
-    assert _add_cpm_dependency("json", "https://github.com/nlohmann/json.git") == 0
+    assert _add_cpm_dependency(manager, "json", "https://github.com/nlohmann/json.git") == 0
     assert cmake_path.read_text(encoding="utf-8") == custom
     assert "no known CPM bootstrap" in capsys.readouterr().out
 
@@ -258,10 +251,9 @@ def test_cpm_duplicate_add_still_migrates_legacy_bootstrap(tmp_path):
         'project_add_cpm_dependency("json" "https://github.com/nlohmann/json.git")\n',
         encoding="utf-8",
     )
-    main.config_manager.set_project_root(project_dir)
-    main.config_manager.set_dependency_file_resolved(dependency_file)
+    manager = make_manager(project_dir, dependency_file)
 
-    assert _add_cpm_dependency("json", "https://github.com/nlohmann/json.git") == 0
+    assert _add_cpm_dependency(manager, "json", "https://github.com/nlohmann/json.git") == 0
 
     migrated = cmake_path.read_text(encoding="utf-8")
     assert main.CPM_BOOTSTRAP_MARKER in migrated

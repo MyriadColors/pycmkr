@@ -6,15 +6,13 @@ from pathlib import Path
 import pytest
 
 from pycmkr import cli as main
+from support import make_manager, make_project
 
 
 @pytest.fixture
 def reset_config_manager():
-    """Reset config_manager to defaults before each test."""
-    original = main.config_manager
-    main.config_manager = main.BuildConfigManager()
+    """Compatibility no-op; configuration is now passed explicitly."""
     yield
-    main.config_manager = original
 
 
 def test_apply_config_file_sets_fields(tmp_path):
@@ -34,27 +32,28 @@ def test_apply_config_file_sets_fields(tmp_path):
     }
     path = tmp_path / "build_config.json"
     path.write_text(json.dumps(config), encoding="utf-8")
+    manager = main.BuildConfigManager()
 
-    result = main._apply_config_file(path)
+    result = main._apply_config_file(path, manager)
 
     assert result == 0
-    assert main.config_manager.build_dir == Path("out")
-    assert main.config_manager.default_test_target == "unit"
-    assert main.config_manager.test_targets == ["unit", "integration"]
-    assert main.config_manager.dependency_file == Path("deps.cmake")
-    assert main.config_manager.dependency_local_function == "local_dep"
-    assert main.config_manager.dependency_fetch_function == "fetch_dep"
-    assert main.config_manager.project.get("name") == "Demo"
-    assert main.config_manager.project.get("main_target") == "demo"
-    assert main.config_manager.project.get("languages") == ["CXX"]
-    assert main.config_manager.project.get("main_sources") == ["main.cpp"]
+    assert manager.build_dir == Path("out")
+    assert manager.default_test_target == "unit"
+    assert manager.test_targets == ["unit", "integration"]
+    assert manager.dependency_file == Path("deps.cmake")
+    assert manager.dependency_local_function == "local_dep"
+    assert manager.dependency_fetch_function == "fetch_dep"
+    assert manager.project.get("name") == "Demo"
+    assert manager.project.get("main_target") == "demo"
+    assert manager.project.get("languages") == ["CXX"]
+    assert manager.project.get("main_sources") == ["main.cpp"]
 
 
 def test_apply_config_file_rejects_invalid_test_targets(tmp_path):
     path = tmp_path / "build_config.json"
     path.write_text(json.dumps({"test_targets": "nope"}), encoding="utf-8")
 
-    result = main._apply_config_file(path)
+    result = main._apply_config_file(path, main.BuildConfigManager())
 
     assert result == 1
 
@@ -63,7 +62,7 @@ def test_apply_config_file_rejects_top_level_main_target(tmp_path):
     path = tmp_path / "build_config.json"
     path.write_text(json.dumps({"main_target": "app"}), encoding="utf-8")
 
-    result = main._apply_config_file(path)
+    result = main._apply_config_file(path, main.BuildConfigManager())
 
     assert result == 1
 
@@ -76,16 +75,17 @@ def test_apply_env_overrides(monkeypatch):
     monkeypatch.setenv("DEPENDENCY_FILE", "deps.cmake")
     monkeypatch.setenv("DEPENDENCY_LOCAL_FUNCTION", "local_dep")
     monkeypatch.setenv("DEPENDENCY_FETCH_FUNCTION", "fetch_dep")
+    manager = main.BuildConfigManager()
 
-    main._apply_env_overrides()
+    main._apply_env_overrides(manager)
 
-    assert main.config_manager.build_dir == Path("custom_build")
-    assert main.config_manager.default_test_target == "unit_tests"
-    assert main.config_manager.test_targets == ["unit_tests", "integration_tests"]
-    assert main.config_manager.dependency_file == Path("deps.cmake")
-    assert main.config_manager.dependency_local_function == "local_dep"
-    assert main.config_manager.dependency_fetch_function == "fetch_dep"
-    assert main.config_manager.project.get("main_target") == "app"
+    assert manager.build_dir == Path("custom_build")
+    assert manager.default_test_target == "unit_tests"
+    assert manager.test_targets == ["unit_tests", "integration_tests"]
+    assert manager.dependency_file == Path("deps.cmake")
+    assert manager.dependency_local_function == "local_dep"
+    assert manager.dependency_fetch_function == "fetch_dep"
+    assert manager.project.get("main_target") == "app"
 
 
 def test_discover_config_path(tmp_path):
@@ -105,9 +105,10 @@ def test_resolve_project_config_defaults_and_sanitizes_name(tmp_path, monkeypatc
     project_root = tmp_path / "My Project!"
     project_root.mkdir()
     monkeypatch.chdir(project_root)
-    main.config_manager.set_project({"name": "", "languages": [], "main_sources": []})
+    manager = main.BuildConfigManager()
+    manager.project = {"name": "", "languages": [], "main_sources": []}
 
-    result = main._resolve_project_config()
+    result = main._resolve_project_config(manager)
 
     assert result["name"] == "My_Project_"
     assert result["languages"] == ["C"]
@@ -115,15 +116,14 @@ def test_resolve_project_config_defaults_and_sanitizes_name(tmp_path, monkeypatc
 
 
 def test_resolve_project_config_sanitizes_explicit_name():
-    main.config_manager.set_project(
-        {
-            "name": "My Project!",
-            "languages": ["C"],
-            "main_sources": ["main.c"],
-        }
-    )
+    manager = main.BuildConfigManager()
+    manager.project = {
+        "name": "My Project!",
+        "languages": ["C"],
+        "main_sources": ["main.c"],
+    }
 
-    result = main._resolve_project_config()
+    result = main._resolve_project_config(manager)
 
     assert result["name"] == "My_Project_"
 
@@ -131,11 +131,12 @@ def test_resolve_project_config_sanitizes_explicit_name():
 def test_init_project_sanitizes_project_name(tmp_path):
     project_root = tmp_path / "root"
     project_root.mkdir()
-    assert main._resolve_config_paths(project_root) == 0
-    config = main._resolve_config()
+    manager = main.BuildConfigManager()
+    assert main._resolve_config_paths(project_root, manager) == 0
+    config = main._resolve_config(manager)
 
     config_path = project_root / "build_config.json"
-    result = main.init_project(config, config_path, project_root, "My Project!")
+    result = main.init_project(manager, config, config_path, project_root, "My Project!")
 
     assert result == 0
     assert json.loads(config_path.read_text(encoding="utf-8"))["project"]["name"] == (
@@ -215,7 +216,7 @@ def test_run_tests_build_and_execute(tmp_path, monkeypatch):
 
     calls = {"build": [], "run": []}
 
-    def fake_build(target_name):
+    def fake_build(config, target_name):
         calls["build"].append(target_name)
         return 0
 
@@ -245,28 +246,32 @@ def test_run_executable_missing_exits(tmp_path):
 
 def test_dependency_exists_ignores_comments_and_matches(tmp_path):
     deps_path = tmp_path / "dependencies.cmake"
-    main.config_manager.set_dependency_file(deps_path)
-    main.config_manager.set_dependency_local_function("local_dep")
-    main.config_manager.set_dependency_fetch_function("fetch_dep")
+    manager = main.BuildConfigManager()
+    manager.dependency_file = deps_path
+    manager.dependency_local_function = "local_dep"
+    manager.dependency_fetch_function = "fetch_dep"
 
     deps_path.write_text('# local_dep("raylib")\n', encoding="utf-8")
 
-    assert main._dependency_exists("raylib") is False
+    assert main._dependency_exists("raylib", manager) is False
 
     deps_path.write_text('local_dep("raylib")\n', encoding="utf-8")
 
-    assert main._dependency_exists("raylib") is True
+    assert main._dependency_exists("raylib", manager) is True
 
     deps_path.write_text(
         'fetch_dep("raylib", "https://example.com/raylib.git")\n', encoding="utf-8"
     )
 
-    assert main._dependency_exists("raylib") is True
+    assert main._dependency_exists("raylib", manager) is True
 
 
 def test_add_dependency_rejects_newlines():
-    assert main._add_dependency("bad\nname", None) == 2
-    assert main._add_dependency("raylib", "https://example.com/\nraylib.git") == 2
+    manager = main.BuildConfigManager()
+    assert main._add_dependency(manager, "bad\nname", None) == 2
+    assert (
+        main._add_dependency(manager, "raylib", "https://example.com/\nraylib.git") == 2
+    )
 
 
 def test_render_cmakelists_includes_dependency_and_project_options():
@@ -340,7 +345,7 @@ def test_main_parses_test_target(tmp_path, monkeypatch):
 
     targets = {}
 
-    def fake_ensure_configured(compiler=None):
+    def fake_ensure_configured(resolved_config, compiler=None):
         return 0
 
     def fake_run_tests(resolved_config, target_list):
@@ -577,7 +582,7 @@ def test_validate_test_target_error_includes_index(reset_config_manager, capsys)
     assert "[2]" in captured.err
 
 
-def test_apply_build_level_config_valid_all_fields(reset_config_manager):
+def test_apply_build_level_config_valid_all_fields():
     data = {
         "build_dir": "out",
         "default_test_target": "unit",
@@ -586,38 +591,40 @@ def test_apply_build_level_config_valid_all_fields(reset_config_manager):
         "dependency_local_function": "local_dep",
         "dependency_fetch_function": "fetch_dep",
     }
-    result = main._apply_build_level_config(data, main.config_manager)
+    manager = main.BuildConfigManager()
+    result = main._apply_build_level_config(data, manager)
     assert result == 0
-    assert main.config_manager.build_dir == Path("out")
-    assert main.config_manager.default_test_target == "unit"
-    assert main.config_manager.test_targets == ["unit", "integration"]
-    assert main.config_manager.dependency_file == Path("deps.cmake")
-    assert main.config_manager.dependency_local_function == "local_dep"
-    assert main.config_manager.dependency_fetch_function == "fetch_dep"
+    assert manager.build_dir == Path("out")
+    assert manager.default_test_target == "unit"
+    assert manager.test_targets == ["unit", "integration"]
+    assert manager.dependency_file == Path("deps.cmake")
+    assert manager.dependency_local_function == "local_dep"
+    assert manager.dependency_fetch_function == "fetch_dep"
 
 
-def test_apply_build_level_config_partial_fields(reset_config_manager):
+def test_apply_build_level_config_partial_fields():
     data = {"build_dir": "build"}
-    result = main._apply_build_level_config(data, main.config_manager)
+    manager = main.BuildConfigManager()
+    result = main._apply_build_level_config(data, manager)
     assert result == 0
-    assert main.config_manager.build_dir == Path("build")
+    assert manager.build_dir == Path("build")
 
 
-def test_apply_build_level_config_invalid_build_dir(reset_config_manager):
+def test_apply_build_level_config_invalid_build_dir():
     data = {"build_dir": ""}
-    result = main._apply_build_level_config(data, main.config_manager)
+    result = main._apply_build_level_config(data, main.BuildConfigManager())
     assert result == 1
 
 
-def test_apply_build_level_config_invalid_test_targets_list(reset_config_manager):
+def test_apply_build_level_config_invalid_test_targets_list():
     data = {"test_targets": "not a list"}
-    result = main._apply_build_level_config(data, main.config_manager)
+    result = main._apply_build_level_config(data, main.BuildConfigManager())
     assert result == 1
 
 
-def test_apply_build_level_config_deprecated_main_target(reset_config_manager):
+def test_apply_build_level_config_deprecated_main_target():
     data = {"main_target": "app"}
-    result = main._apply_build_level_config(data, main.config_manager)
+    result = main._apply_build_level_config(data, main.BuildConfigManager())
     assert result == 1
 
 
@@ -823,23 +830,21 @@ def test_validate_git_url_rejects_malformed_github_path():
 
 
 def test_add_dependency_rejects_malformed_url(tmp_path):
-    main.config_manager.set_project_root(tmp_path)
-    main.config_manager.set_build_dir(tmp_path / "build")
-    main.config_manager.set_dependency_file(tmp_path / "dependencies.cmake")
-    main.config_manager.set_dependency_fetch_function("fetch_dep")
+    manager = make_manager(tmp_path, tmp_path / "dependencies.cmake")
+    manager.build_dir = tmp_path / "build"
+    manager.dependency_fetch_function = "fetch_dep"
 
-    result = main._add_dependency("test", "https://github.com/user")
+    result = main._add_dependency(manager, "test", "https://github.com/user")
     assert result == 2
 
 
 def test_add_dependency_with_tag_parameter(tmp_path):
-    main.config_manager.set_project_root(tmp_path)
-    main.config_manager.set_build_dir(tmp_path / "build")
-    main.config_manager.set_dependency_file(tmp_path / "dependencies.cmake")
-    main.config_manager.set_dependency_fetch_function("fetch_dep")
+    manager = make_manager(tmp_path, tmp_path / "dependencies.cmake")
+    manager.build_dir = tmp_path / "build"
+    manager.dependency_fetch_function = "fetch_dep"
 
     result = main._add_dependency(
-        "test", "https://github.com/user/repo.git", git_tag="v1.0.0"
+        manager, "test", "https://github.com/user/repo.git", git_tag="v1.0.0"
     )
     assert result == 0
 
@@ -850,20 +855,31 @@ def test_add_dependency_with_tag_parameter(tmp_path):
 
 
 def test_add_dependency_rejects_tag_with_semicolon():
-    result = main._add_dependency("test", "https://github.com/user/repo.git", "v1.0;rm")
+    result = main._add_dependency(
+        main.BuildConfigManager(),
+        "test",
+        "https://github.com/user/repo.git",
+        "v1.0;rm",
+    )
     assert result == 2
 
 
 def test_add_dependency_rejects_tag_with_hash():
     result = main._add_dependency(
-        "test", "https://github.com/user/repo.git", "v1.0#evil"
+        main.BuildConfigManager(),
+        "test",
+        "https://github.com/user/repo.git",
+        "v1.0#evil",
     )
     assert result == 2
 
 
 def test_add_dependency_rejects_tag_with_quote():
     result = main._add_dependency(
-        "test", "https://github.com/user/repo.git", 'v1.0"evil'
+        main.BuildConfigManager(),
+        "test",
+        "https://github.com/user/repo.git",
+        'v1.0"evil',
     )
     assert result == 2
 
@@ -900,14 +916,14 @@ def test_apply_config_file_accepts_empty_project(tmp_path):
     path = tmp_path / "build_config.json"
     path.write_text(json.dumps({"project": {}}), encoding="utf-8")
 
-    assert main._apply_config_file(path) == 0
+    assert main._apply_config_file(path, main.BuildConfigManager()) == 0
 
 
 def test_apply_config_file_rejects_non_string_test_targets(tmp_path):
     path = tmp_path / "build_config.json"
     path.write_text(json.dumps({"test_targets": ["a", 1]}), encoding="utf-8")
 
-    assert main._apply_config_file(path) == 1
+    assert main._apply_config_file(path, main.BuildConfigManager()) == 1
 
 
 def test_apply_config_file_rejects_quote_in_include_dirs(tmp_path):
@@ -916,7 +932,7 @@ def test_apply_config_file_rejects_quote_in_include_dirs(tmp_path):
         json.dumps({"project": {"include_dirs": ['inc" break']}}), encoding="utf-8"
     )
 
-    assert main._apply_config_file(path) == 1
+    assert main._apply_config_file(path, main.BuildConfigManager()) == 1
 
 
 def test_apply_config_file_rejects_semicolon_in_main_target(tmp_path):
@@ -926,7 +942,7 @@ def test_apply_config_file_rejects_semicolon_in_main_target(tmp_path):
         encoding="utf-8",
     )
 
-    assert main._apply_config_file(path) == 1
+    assert main._apply_config_file(path, main.BuildConfigManager()) == 1
 
 
 def test_apply_config_file_rejects_newline_in_extra_cmake_lines(tmp_path):
@@ -936,7 +952,7 @@ def test_apply_config_file_rejects_newline_in_extra_cmake_lines(tmp_path):
         encoding="utf-8",
     )
 
-    assert main._apply_config_file(path) == 1
+    assert main._apply_config_file(path, main.BuildConfigManager()) == 1
 
 
 def test_validate_dependencies_rejects_unknown_type():
@@ -967,16 +983,16 @@ def test_run_cmd_reports_missing_command(capsys):
 
 
 def test_add_dependency_rejects_unsafe_name():
-    assert main._add_dependency("bad name", None) == 2
-    assert main._add_dependency('bad"name', None) == 2
+    manager = main.BuildConfigManager()
+    assert main._add_dependency(manager, "bad name", None) == 2
+    assert main._add_dependency(manager, 'bad"name', None) == 2
 
 
 def test_add_cpm_dependency_rejects_unknown_type(tmp_path):
-    main.config_manager.set_project_root(tmp_path)
-    main.config_manager.set_dependency_file_resolved(tmp_path / "dependencies.cmake")
+    manager = make_manager(tmp_path, tmp_path / "dependencies.cmake")
 
     result = main._add_cpm_dependency(
-        "json", "https://github.com/nlohmann/json.git", lib_type="bogus"
+        manager, "json", "https://github.com/nlohmann/json.git", lib_type="bogus"
     )
 
     assert result == 2
@@ -984,31 +1000,28 @@ def test_add_cpm_dependency_rejects_unknown_type(tmp_path):
 
 
 def test_add_cpm_dependency_rejects_unknown_source(tmp_path):
-    main.config_manager.set_project_root(tmp_path)
-    main.config_manager.set_dependency_file_resolved(tmp_path / "dependencies.cmake")
+    manager = make_manager(tmp_path, tmp_path / "dependencies.cmake")
 
-    assert main._add_cpm_dependency("mylib", "local/path") == 2
+    assert main._add_cpm_dependency(manager, "mylib", "local/path") == 2
 
 
 def test_add_cpm_dependency_accepts_existing_local_path(tmp_path):
     library = tmp_path / "vendor" / "mylib"
     library.mkdir(parents=True)
-    main.config_manager.set_project_root(tmp_path)
-    main.config_manager.set_dependency_file_resolved(tmp_path / "dependencies.cmake")
+    manager = make_manager(tmp_path, tmp_path / "dependencies.cmake")
 
-    assert main._add_cpm_dependency("mylib", str(library)) == 0
+    assert main._add_cpm_dependency(manager, "mylib", str(library)) == 0
     contents = (tmp_path / "dependencies.cmake").read_text(encoding="utf-8")
     assert f'project_add_cpm_dependency("mylib" "{library}")' in contents
 
 
 def test_add_cpm_dependency_is_idempotent(tmp_path):
-    main.config_manager.set_project_root(tmp_path)
-    main.config_manager.set_dependency_file_resolved(tmp_path / "dependencies.cmake")
+    manager = make_manager(tmp_path, tmp_path / "dependencies.cmake")
     url = "https://github.com/nlohmann/json.git"
 
-    assert main._add_cpm_dependency("json", url) == 0
+    assert main._add_cpm_dependency(manager, "json", url) == 0
     first = (tmp_path / "dependencies.cmake").read_text(encoding="utf-8")
-    assert main._add_cpm_dependency("json", url) == 0
+    assert main._add_cpm_dependency(manager, "json", url) == 0
     second = (tmp_path / "dependencies.cmake").read_text(encoding="utf-8")
 
     assert first == second
@@ -1020,10 +1033,9 @@ def test_add_dependency_appends_newline_to_file_without_trailing_newline(tmp_pat
     dependency_file.write_text(
         'project_add_local_dependency("raylib")', encoding="utf-8"
     )
-    main.config_manager.set_project_root(tmp_path)
-    main.config_manager.set_dependency_file_resolved(dependency_file)
+    manager = make_manager(tmp_path, dependency_file)
 
-    assert main._add_dependency("fmt", "https://github.com/fmtlib/fmt.git") == 0
+    assert main._add_dependency(manager, "fmt", "https://github.com/fmtlib/fmt.git") == 0
 
     lines = dependency_file.read_text(encoding="utf-8").splitlines()
     assert lines[0] == 'project_add_local_dependency("raylib")'
@@ -1034,11 +1046,10 @@ def test_add_dependency_appends_newline_to_file_without_trailing_newline(tmp_pat
 
 
 def test_add_dependency_propagates_dependency_file_failure(tmp_path, monkeypatch):
-    main.config_manager.set_project_root(tmp_path)
-    main.config_manager.set_dependency_file_resolved(tmp_path / "dependencies.cmake")
+    manager = make_manager(tmp_path, tmp_path / "dependencies.cmake")
     monkeypatch.setattr(main, "_write_text_file", lambda path, contents: 1)
 
-    assert main._add_dependency("fmt", "https://github.com/fmtlib/fmt.git") == 1
+    assert main._add_dependency(manager, "fmt", "https://github.com/fmtlib/fmt.git") == 1
 
 
 def test_add_dependency_uses_configured_dependency_file(tmp_path, monkeypatch):

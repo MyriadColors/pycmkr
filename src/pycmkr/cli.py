@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import sysconfig
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import (
     Iterable,
@@ -265,153 +266,45 @@ PathLike: TypeAlias = Path | str
 OptionalPathLike: TypeAlias = PathLike | None
 
 
+def _empty_project_overrides() -> ProjectConfigOverrides:
+    return {}
+
+
+@dataclass(slots=True)
 class BuildConfigManager:
-    def __init__(
-        self,
-        build_dir: Path = DEFAULT_BUILD_DIR,
-        default_test_target: Optional[str] = None,
-        test_targets: Optional[list[str]] = None,
-        dependency_file: Path = DEFAULT_DEPENDENCY_FILE,
-        dependency_local_function: str = DEFAULT_DEPENDENCY_LOCAL_FUNCTION,
-        dependency_fetch_function: str = DEFAULT_DEPENDENCY_FETCH_FUNCTION,
-        dependency_cpm_function: str = DEFAULT_DEPENDENCY_CPM_FUNCTION,
-        project: Optional[ProjectConfigOverrides] = None,
-        project_root: Optional[Path] = None,
-        build_dir_resolved: Optional[Path] = None,
-        dependency_file_resolved: Optional[Path] = None,
-        dependency_file_cmake: Optional[Path] = None,
-        dependency_file_cmake_abs: bool = False,
-        config_path: Optional[Path] = None,
-    ):
-        self._build_dir = build_dir
-        self._default_test_target = default_test_target
-        self._test_targets = test_targets if test_targets is not None else []
-        self._dependency_file = dependency_file
-        self._dependency_local_function = dependency_local_function
-        self._dependency_fetch_function = dependency_fetch_function
-        self._dependency_cpm_function = dependency_cpm_function
-        self._project: ProjectConfigOverrides = project if project is not None else {}
-        self._project_root = project_root
-        self._build_dir_resolved = build_dir_resolved
-        self._dependency_file_resolved = dependency_file_resolved
-        self._dependency_file_cmake = dependency_file_cmake
-        self._dependency_file_cmake_abs = dependency_file_cmake_abs
-        self._config_path = config_path
-
-    @property
-    def build_dir(self) -> Path:
-        return self._build_dir
-
-    @property
-    def default_test_target(self) -> Optional[str]:
-        return self._default_test_target
-
-    @property
-    def test_targets(self) -> list[str]:
-        return self._test_targets
-
-    @property
-    def dependency_file(self) -> Path:
-        return self._dependency_file
-
-    @property
-    def dependency_local_function(self) -> str:
-        return self._dependency_local_function
-
-    @property
-    def dependency_fetch_function(self) -> str:
-        return self._dependency_fetch_function
-
-    @property
-    def dependency_cpm_function(self) -> str:
-        return self._dependency_cpm_function
-
-    @property
-    def project(self) -> ProjectConfigOverrides:
-        return self._project
-
-    @property
-    def project_root(self) -> Optional[Path]:
-        return self._project_root
-
-    @property
-    def build_dir_resolved(self) -> Optional[Path]:
-        return self._build_dir_resolved
-
-    @property
-    def dependency_file_resolved(self) -> Optional[Path]:
-        return self._dependency_file_resolved
-
-    @property
-    def dependency_file_cmake(self) -> Optional[Path]:
-        return self._dependency_file_cmake
-
-    @property
-    def dependency_file_cmake_abs(self) -> bool:
-        return self._dependency_file_cmake_abs
-
-    @property
-    def config_path(self) -> Optional[Path]:
-        return self._config_path
-
-    def set_build_dir(self, value: Path) -> None:
-        self._build_dir = value
-
-    def set_default_test_target(self, value: Optional[str]) -> None:
-        self._default_test_target = value
-
-    def set_test_targets(self, value: list[str]) -> None:
-        self._test_targets = value
-
-    def set_dependency_file(self, value: Path) -> None:
-        self._dependency_file = value
-
-    def set_dependency_local_function(self, value: str) -> None:
-        self._dependency_local_function = value
-
-    def set_dependency_fetch_function(self, value: str) -> None:
-        self._dependency_fetch_function = value
-
-    def set_dependency_cpm_function(self, value: str) -> None:
-        self._dependency_cpm_function = value
-
-    def set_project(self, value: ProjectConfigOverrides) -> None:
-        self._project = value
-
-    def set_project_root(self, value: Path) -> None:
-        self._project_root = value
-
-    def set_build_dir_resolved(self, value: Optional[Path]) -> None:
-        self._build_dir_resolved = value
-
-    def set_dependency_file_resolved(self, value: Optional[Path]) -> None:
-        self._dependency_file_resolved = value
-
-    def set_dependency_file_cmake(self, value: Optional[Path]) -> None:
-        self._dependency_file_cmake = value
-
-    def set_dependency_file_cmake_abs(self, value: bool) -> None:
-        self._dependency_file_cmake_abs = value
-
-    def set_config_path(self, value: Optional[Path]) -> None:
-        self._config_path = value
+    build_dir: Path = DEFAULT_BUILD_DIR
+    default_test_target: Optional[str] = None
+    test_targets: list[str] = field(default_factory=list)
+    dependency_file: Path = DEFAULT_DEPENDENCY_FILE
+    dependency_local_function: str = DEFAULT_DEPENDENCY_LOCAL_FUNCTION
+    dependency_fetch_function: str = DEFAULT_DEPENDENCY_FETCH_FUNCTION
+    dependency_cpm_function: str = DEFAULT_DEPENDENCY_CPM_FUNCTION
+    project: ProjectConfigOverrides = field(
+        default_factory=_empty_project_overrides
+    )
+    project_root: Optional[Path] = None
+    build_dir_resolved: Optional[Path] = None
+    dependency_file_resolved: Optional[Path] = None
+    dependency_file_cmake: Optional[Path] = None
+    dependency_file_cmake_abs: bool = False
+    config_path: Optional[Path] = None
 
     def to_dict(self) -> BuildConfig:
         data: BuildConfig = {
-            "build_dir": self._build_dir,
-            "default_test_target": self._default_test_target,
-            "test_targets": self._test_targets,
-            "dependency_file": self._dependency_file,
-            "dependency_local_function": self._dependency_local_function,
-            "dependency_fetch_function": self._dependency_fetch_function,
-            "dependency_cpm_function": self._dependency_cpm_function,
-            "project": self._project,
-            "project_root": self._project_root,
-            "build_dir_resolved": self._build_dir_resolved,
-            "dependency_file_resolved": self._dependency_file_resolved,
-            "dependency_file_cmake": self._dependency_file_cmake,
-            "dependency_file_cmake_abs": self._dependency_file_cmake_abs,
-            "config_path": self._config_path,
+            "build_dir": self.build_dir,
+            "default_test_target": self.default_test_target,
+            "test_targets": self.test_targets,
+            "dependency_file": self.dependency_file,
+            "dependency_local_function": self.dependency_local_function,
+            "dependency_fetch_function": self.dependency_fetch_function,
+            "dependency_cpm_function": self.dependency_cpm_function,
+            "project": self.project,
+            "project_root": self.project_root,
+            "build_dir_resolved": self.build_dir_resolved,
+            "dependency_file_resolved": self.dependency_file_resolved,
+            "dependency_file_cmake": self.dependency_file_cmake,
+            "dependency_file_cmake_abs": self.dependency_file_cmake_abs,
+            "config_path": self.config_path,
         }
         return data
 
@@ -425,7 +318,7 @@ class BuildConfigManager:
             dependency_local_function=config["dependency_local_function"],
             dependency_fetch_function=config["dependency_fetch_function"],
             dependency_cpm_function=config["dependency_cpm_function"],
-            project=config["project"],
+            project=config["project"] or {},
             project_root=config["project_root"],
             build_dir_resolved=config["build_dir_resolved"],
             dependency_file_resolved=config["dependency_file_resolved"],
@@ -513,9 +406,6 @@ def _cmake_path(path: Path) -> str:
 
 
 # Project configuration manager
-config_manager = BuildConfigManager()
-
-
 def _sanitize_project_name(name: str) -> str:
     cleaned = "".join(
         char if char.isascii() and (char.isalnum() or char == "_") else "_"
@@ -543,12 +433,7 @@ def _default_project_config() -> ProjectConfig:
     }
 
 
-def _resolve_project_config(
-    config_manager: Optional[BuildConfigManager] = None,
-) -> ProjectConfig:
-    manager = (
-        config_manager if config_manager is not None else globals()["config_manager"]
-    )
+def _resolve_project_config(manager: BuildConfigManager) -> ProjectConfig:
     defaults = _default_project_config()
     project = manager.project
     merged: ProjectConfig = {
@@ -580,12 +465,7 @@ def _resolve_project_config(
     return merged
 
 
-def _resolve_config(
-    config_manager: Optional[BuildConfigManager] = None,
-) -> ResolvedBuildConfig:
-    manager = (
-        config_manager if config_manager is not None else globals()["config_manager"]
-    )
+def _resolve_config(manager: BuildConfigManager) -> ResolvedBuildConfig:
     project = _resolve_project_config(manager)
     if manager.project_root is None:
         raise RuntimeError("project root is not set; call _resolve_config_paths first")
@@ -954,28 +834,28 @@ def _apply_build_level_config(
     if result:
         return 1
     if validated is not None:
-        manager.set_build_dir(Path(validated))
+        manager.build_dir = Path(validated)
 
     test_target = data.get("default_test_target")
     result, validated = _validate_non_empty_string(test_target, "default_test_target")
     if result:
         return 1
     if validated is not None:
-        manager.set_default_test_target(validated)
+        manager.default_test_target = validated
 
     test_targets = data.get("test_targets")
     result, validated_list = _validate_string_list(test_targets, "test_targets")
     if result:
         return 1
     if validated_list is not None:
-        manager.set_test_targets(validated_list)
+        manager.test_targets = validated_list
 
     dependency_file = data.get("dependency_file")
     result, validated = _validate_non_empty_string(dependency_file, "dependency_file")
     if result:
         return 1
     if validated is not None:
-        manager.set_dependency_file(Path(validated))
+        manager.dependency_file = Path(validated)
 
     local_fn = data.get("dependency_local_function")
     result, validated = _validate_non_empty_string(
@@ -984,7 +864,7 @@ def _apply_build_level_config(
     if result:
         return 1
     if validated is not None:
-        manager.set_dependency_local_function(validated)
+        manager.dependency_local_function = validated
 
     fetch_fn = data.get("dependency_fetch_function")
     result, validated = _validate_non_empty_string(
@@ -993,7 +873,7 @@ def _apply_build_level_config(
     if result:
         return 1
     if validated is not None:
-        manager.set_dependency_fetch_function(validated)
+        manager.dependency_fetch_function = validated
 
     cpm_fn = data.get("dependency_cpm_function")
     result, validated = _validate_non_empty_string(
@@ -1002,7 +882,7 @@ def _apply_build_level_config(
     if result:
         return 1
     if validated is not None:
-        manager.set_dependency_cpm_function(validated)
+        manager.dependency_cpm_function = validated
 
     return 0
 
@@ -1132,9 +1012,8 @@ def _validate_and_normalize_project(
     return (0, normalized)
 
 
-def _apply_config_file(path: Path) -> int:
-    """Load and validate a JSON config file into config_manager."""
-    manager = globals()["config_manager"]
+def _apply_config_file(path: Path, manager: BuildConfigManager) -> int:
+    """Load and validate a JSON config file into ``manager``."""
     try:
         contents = path.read_text(encoding="utf-8")
     except OSError as exc:
@@ -1164,45 +1043,42 @@ def _apply_config_file(path: Path) -> int:
             return 1
         current = manager.project.copy()
         current.update(normalized)
-        manager.set_project(current)
+        manager.project = current
 
     return 0
 
 
-def _apply_env_overrides() -> None:
-    manager = globals()["config_manager"]
+def _apply_env_overrides(manager: BuildConfigManager) -> None:
     build_dir_override = os.environ.get("BUILD_DIR")
     if build_dir_override:
-        manager.set_build_dir(Path(build_dir_override))
+        manager.build_dir = Path(build_dir_override)
     main_target_override = os.environ.get("MAIN_TARGET")
     if main_target_override:
         current = manager.project.copy()
         current["main_target"] = main_target_override
-        manager.set_project(current)
+        manager.project = current
     test_target_override = os.environ.get("TEST_TARGET")
     if test_target_override:
-        manager.set_default_test_target(test_target_override)
+        manager.default_test_target = test_target_override
     test_targets_override = os.environ.get("TEST_TARGETS")
     if test_targets_override:
-        manager.set_test_targets(
-            [
-                entry.strip()
-                for entry in test_targets_override.split(",")
-                if entry.strip()
-            ]
-        )
+        manager.test_targets = [
+            entry.strip()
+            for entry in test_targets_override.split(",")
+            if entry.strip()
+        ]
     dependency_file_override = os.environ.get("DEPENDENCY_FILE")
     if dependency_file_override:
-        manager.set_dependency_file(Path(dependency_file_override))
+        manager.dependency_file = Path(dependency_file_override)
     local_fn_override = os.environ.get("DEPENDENCY_LOCAL_FUNCTION")
     if local_fn_override:
-        manager.set_dependency_local_function(local_fn_override)
+        manager.dependency_local_function = local_fn_override
     fetch_fn_override = os.environ.get("DEPENDENCY_FETCH_FUNCTION")
     if fetch_fn_override:
-        manager.set_dependency_fetch_function(fetch_fn_override)
+        manager.dependency_fetch_function = fetch_fn_override
     cpm_fn_override = os.environ.get("DEPENDENCY_CPM_FUNCTION")
     if cpm_fn_override:
-        manager.set_dependency_cpm_function(cpm_fn_override)
+        manager.dependency_cpm_function = cpm_fn_override
 
 
 def _discover_config_path(start_dir: Path, names: Sequence[str]) -> Optional[Path]:
@@ -1249,35 +1125,27 @@ def _resolve_dependency_file(
     return candidate_real, cmake_path, cmake_is_abs
 
 
-def _resolve_config_paths(
-    project_root: Path, config_manager: Optional[BuildConfigManager] = None
-) -> int:
-    """Populate resolved paths for the current configuration."""
-    manager = (
-        config_manager if config_manager is not None else globals()["config_manager"]
-    )
-    manager.set_project_root(project_root)
+def _resolve_config_paths(project_root: Path, manager: BuildConfigManager) -> int:
+    """Populate resolved paths on ``manager``."""
+    manager.project_root = project_root
 
-    build_dir, _ = _expand_and_normalize(manager.build_dir, project_root)
-    manager.set_build_dir_resolved(build_dir)
+    resolved_build_dir, _ = _expand_and_normalize(manager.build_dir, project_root)
+    manager.build_dir_resolved = resolved_build_dir
 
     resolved = _resolve_dependency_file(project_root, manager.dependency_file)
     if not resolved:
         return 1
     dependency_file, cmake_path, cmake_is_abs = resolved
-    manager.set_dependency_file_resolved(dependency_file)
-    manager.set_dependency_file_cmake(cmake_path)
-    manager.set_dependency_file_cmake_abs(cmake_is_abs)
+    manager.dependency_file_resolved = dependency_file
+    manager.dependency_file_cmake = cmake_path
+    manager.dependency_file_cmake_abs = cmake_is_abs
     return 0
 
 
 def _config_for_write(
+    manager: BuildConfigManager,
     project_override: Optional[ProjectConfigOverrides] = None,
-    config_manager: Optional[BuildConfigManager] = None,
 ) -> WriteConfig:
-    manager = (
-        config_manager if config_manager is not None else globals()["config_manager"]
-    )
     project = _resolve_project_config(manager)
     if project_override:
         project.update(project_override)
@@ -1293,28 +1161,22 @@ def _config_for_write(
     }
 
 
-def build_dir() -> Path:
-    manager = globals()["config_manager"]
-    return manager.build_dir_resolved or manager.build_dir
-
-
-def _is_dangerous_delete_target(path: PathLike) -> bool:
+def _is_dangerous_delete_target(path: PathLike, project_root: Optional[Path]) -> bool:
     resolved = _resolve_path(path)
     if resolved == Path(resolved.anchor):
         return True
     if resolved == _resolve_path(Path.home()):
         return True
-    project_root = globals()["config_manager"].project_root
     if project_root:
         if resolved == _resolve_path(project_root):
             return True
     return False
 
 
-def clean_build_dir() -> int:
+def clean_build_dir(config: ResolvedBuildConfig) -> int:
     """Remove the build directory if it is safe to do so."""
-    path = build_dir()
-    project_root = globals()["config_manager"].project_root
+    path = config["build_dir"]
+    project_root = config["project_root"]
     if not project_root:
         error("project root is not set; refusing to remove build dir")
         return 1
@@ -1324,14 +1186,18 @@ def clean_build_dir() -> int:
         error(f"refusing to remove build dir outside project root: {path}")
         return 1
     if path.exists():
-        if _is_dangerous_delete_target(path):
+        if _is_dangerous_delete_target(path, project_root):
             error(f"refusing to remove unsafe build dir at {path}")
             return 1
         if not path.is_dir():
             error(f"build dir path is not a directory: {path}")
             return 1
         info(f"removing {path}")
-        shutil.rmtree(path)
+        try:
+            shutil.rmtree(path)
+        except OSError as exc:
+            error(f"failed to remove {path}: {exc}")
+            return 1
         return 0
     else:
         info(f"nothing to clean at {path}")
@@ -1339,37 +1205,57 @@ def clean_build_dir() -> int:
 
 
 # CMake/Ninja backend adapter.
-def cmake_configure(compiler: Optional[str] = None) -> int:
-    """Run CMake configure for the current project."""
+def _resolve_generator() -> tuple[int, Optional[str]]:
+    """Return ``(status, generator)`` for CMake.
+
+    ``generator`` is ``None`` when CMake should choose its default (Windows
+    without Ninja). On Linux/macOS a missing Ninja is an error, not a silent
+    fallback.
+    """
+    if shutil.which("ninja") is None:
+        if is_windows():
+            return (0, None)
+        error("ninja not found; install ninja or add it to PATH")
+        return (1, None)
+    return (0, DEFAULT_CMAKE_GENERATOR)
+
+
+def cmake_configure(config: ResolvedBuildConfig, compiler: Optional[str] = None) -> int:
+    """Run CMake configure for the project described by ``config``."""
     info("configuring build directory")
     env = None
     if compiler:
         info(f"using compiler {compiler}")
         env = os.environ.copy()
         env["CC"] = compiler
-    generator = _cmake_generator()
+    status, generator = _resolve_generator()
+    if status != 0:
+        return status
     command = [
         "cmake",
         "-S",
-        str(globals()["config_manager"].project_root or Path.cwd()),
+        str(config["project_root"]),
         "-B",
-        str(build_dir()),
+        str(config["build_dir"]),
     ]
     if generator:
         command.extend(["-G", generator])
     return run_cmd(command, env=env)
 
 
-def cmake_build() -> int:
+def cmake_build(config: ResolvedBuildConfig) -> int:
     """Build the default target."""
     info("building")
-    return run_cmd(["cmake", "--build", str(build_dir())])
+    return run_cmd(["cmake", "--build", str(config["build_dir"])])
 
 
-def cmake_build_target(target: str) -> int:
+def cmake_build_target(config: ResolvedBuildConfig, target: str) -> int:
     """Build a specific target."""
     info(f"building target {target}")
-    return run_cmd(["cmake", "--build", str(build_dir()), "--target", target])
+    return run_cmd(
+        ["cmake", "--build", str(config["build_dir"]), "--target", target]
+    )
+
 
 
 # Runner helpers (backend-agnostic).
@@ -1416,7 +1302,7 @@ def run_executable(config: ResolvedBuildConfig, args: Sequence[str]) -> int:
 def run_tests(config: ResolvedBuildConfig, targets: Sequence[str]) -> int:
     """Build and run the configured test targets."""
     for target in targets:
-        result = cmake_build_target(target)
+        result = cmake_build_target(config, target)
         if result != 0:
             return result
         test_path = _find_executable_path(config["build_dir"], target)
@@ -1444,9 +1330,9 @@ def _normalize_compiler_path(
     return _normalize_path_spelling(resolved), False
 
 
-def _read_configured_compiler() -> Tuple[Optional[str], bool]:
+def _read_configured_compiler(build_dir: Path) -> Tuple[Optional[str], bool]:
     """Read the configured compiler from the CMake cache, if present."""
-    cache_path = build_dir() / CMAKE_CACHE_FILE_NAME
+    cache_path = build_dir / CMAKE_CACHE_FILE_NAME
     if not cache_path.exists():
         return None, False
     try:
@@ -1462,11 +1348,13 @@ def _read_configured_compiler() -> Tuple[Optional[str], bool]:
     return None, False
 
 
-def _clean_if_compiler_mismatch(compiler: Optional[str]) -> None:
+def _clean_if_compiler_mismatch(
+    config: ResolvedBuildConfig, compiler: Optional[str]
+) -> None:
     """Clean the build directory when configured and requested compilers differ."""
-    if not compiler or not build_dir().exists():
+    if not compiler or not config["build_dir"].exists():
         return
-    configured, configured_exists = _read_configured_compiler()
+    configured, configured_exists = _read_configured_compiler(config["build_dir"])
     requested, requested_exists = _normalize_compiler_path(compiler)
     if not configured or not requested:
         return
@@ -1478,7 +1366,7 @@ def _clean_if_compiler_mismatch(compiler: Optional[str]) -> None:
         requested = _normalize_path_spelling(requested)
     if configured != requested:
         info("existing build uses a different compiler; cleaning build directory")
-        clean_build_dir()
+        clean_build_dir(config)
 
 
 def _append_cmake_list(lines: list[str], name: str, entries: Iterable[str]) -> None:
@@ -1977,6 +1865,7 @@ def _infer_project_name(base_dir: Path) -> str:
 
 
 def init_project(
+    manager: BuildConfigManager,
     config: ResolvedBuildConfig,
     config_write_path: Optional[Path],
     base_dir: Path,
@@ -1991,6 +1880,10 @@ def init_project(
     )
     if sanitized_project_name:
         project["name"] = sanitized_project_name
+    if _realpath_with_missing(base_dir) != config["project_root"]:
+        info(
+            f"note: config root is {config['project_root']}; build commands run there"
+        )
     created_any = False
 
     if config_write_path and not config_write_path.exists():
@@ -1998,7 +1891,7 @@ def init_project(
         if sanitized_project_name:
             project_override["name"] = sanitized_project_name
         result = _write_default_build_config(
-            config_write_path, _config_for_write(project_override)
+            config_write_path, _config_for_write(manager, project_override)
         )
         if result != 0:
             return result
@@ -2081,8 +1974,7 @@ def usage() -> None:
     print("  pycmkr cpm mylib https://github.com/user/mylib.git --type static --include include")
 
 
-def _dependency_file_path() -> Path:
-    manager = globals()["config_manager"]
+def _dependency_file_path(manager: BuildConfigManager) -> Path:
     return manager.dependency_file_resolved or manager.dependency_file
 
 
@@ -2101,11 +1993,10 @@ def _append_line(path: Path, line: str) -> int:
     return 0
 
 
-def _ensure_dependency_file() -> int:
-    path = _dependency_file_path()
+def _ensure_dependency_file(manager: BuildConfigManager) -> int:
+    path = _dependency_file_path(manager)
     if path.exists():
         return 0
-    manager = globals()["config_manager"]
     header = [
         "# This file is managed by pycmkr (adddep, cpm).",
         "# Add custom dependencies with the helpers below.",
@@ -2137,15 +2028,14 @@ def _cmake_call_first_arg(line: str, function: str) -> Optional[str]:
     return rest[1:end]
 
 
-def _dependency_exists(name: str) -> bool:
-    path = _dependency_file_path()
+def _dependency_exists(name: str, manager: BuildConfigManager) -> bool:
+    path = _dependency_file_path(manager)
     if not path.exists():
         return False
     try:
         contents = path.read_text(encoding="utf-8")
     except OSError:
         return False
-    manager = globals()["config_manager"]
     functions = (
         manager.dependency_local_function,
         manager.dependency_fetch_function,
@@ -2442,7 +2332,10 @@ def _cli_token_problem(values: Sequence[str]) -> Optional[str]:
 
 
 def _add_dependency(
-    name: str, git_url: Optional[str], git_tag: Optional[str] = None
+    manager: BuildConfigManager,
+    name: str,
+    git_url: Optional[str],
+    git_tag: Optional[str] = None,
 ) -> int:
     name = name.strip()
     if not name:
@@ -2468,8 +2361,10 @@ def _add_dependency(
             error(problem)
             return 2
 
-    if _dependency_exists(name):
-        info(f"dependency '{name}' already exists in {_dependency_file_path()}")
+    if _dependency_exists(name, manager):
+        info(
+            f"dependency '{name}' already exists in {_dependency_file_path(manager)}"
+        )
         return 0
 
     if not git_url and not _local_dependency_found(name):
@@ -2479,12 +2374,11 @@ def _add_dependency(
         )
         return 2
 
-    result = _ensure_dependency_file()
+    result = _ensure_dependency_file(manager)
     if result != 0:
         return result
 
-    path = _dependency_file_path()
-    manager = globals()["config_manager"]
+    path = _dependency_file_path(manager)
     escaped_name = _cmake_escape(name)
     if git_url:
         escaped_url = _cmake_escape(git_url)
@@ -2510,18 +2404,16 @@ def _add_dependency(
     return 0
 
 
-def _migrate_cpm_bootstrap(cpm_fn: str) -> None:
+def _migrate_cpm_bootstrap(cpm_fn: str, project_root: Optional[Path]) -> None:
     """Upgrade the legacy eager CPM block to the lazy bootstrap, once.
 
     Only the exact legacy block directly after the generated helper signature
     is rewritten. Anything else is reported and left alone so that adding the
     dependency is never blocked.
     """
-    manager = globals()["config_manager"]
-    root = manager.project_root
-    if root is None:
+    if project_root is None:
         return
-    path = root / "CMakeLists.txt"
+    path = project_root / "CMakeLists.txt"
     if not path.exists():
         return
     try:
@@ -2557,6 +2449,7 @@ def _migrate_cpm_bootstrap(cpm_fn: str) -> None:
 
 
 def _add_cpm_dependency(
+    manager: BuildConfigManager,
     name: str,
     git_url: str,
     git_tag: Optional[str] = None,
@@ -2606,18 +2499,19 @@ def _add_cpm_dependency(
             error(f"{option}: {problem}")
             return 2
 
-    _migrate_cpm_bootstrap(globals()["config_manager"].dependency_cpm_function)
+    _migrate_cpm_bootstrap(manager.dependency_cpm_function, manager.project_root)
 
-    if _dependency_exists(name):
-        info(f"dependency '{name}' already exists in {_dependency_file_path()}")
+    if _dependency_exists(name, manager):
+        info(
+            f"dependency '{name}' already exists in {_dependency_file_path(manager)}"
+        )
         return 0
 
-    result = _ensure_dependency_file()
+    result = _ensure_dependency_file(manager)
     if result != 0:
         return result
 
-    path = _dependency_file_path()
-    manager = globals()["config_manager"]
+    path = _dependency_file_path(manager)
     args = [f'"{_cmake_escape(name)}"', f'"{_cmake_escape(git_url)}"']
     if git_tag:
         args.append(f'GIT_TAG "{_cmake_escape(git_tag)}"')
@@ -2642,18 +2536,20 @@ def _add_cpm_dependency(
     return 0
 
 
-def ensure_configured(compiler: Optional[str] = None) -> int:
-    _clean_if_compiler_mismatch(compiler)
-    if compiler or not build_dir().exists():
-        return cmake_configure(compiler)
+def ensure_configured(
+    config: ResolvedBuildConfig, compiler: Optional[str] = None
+) -> int:
+    _clean_if_compiler_mismatch(config, compiler)
+    if compiler or not (config["build_dir"] / CMAKE_CACHE_FILE_NAME).exists():
+        return cmake_configure(config, compiler)
     return 0
 
 
-def ensure_built(compiler: Optional[str] = None) -> int:
-    result = ensure_configured(compiler)
+def ensure_built(config: ResolvedBuildConfig, compiler: Optional[str] = None) -> int:
+    result = ensure_configured(config, compiler)
     if result != 0:
         return result
-    return cmake_build()
+    return cmake_build(config)
 
 
 def _parse_global_options(
@@ -2703,6 +2599,7 @@ def _parse_global_options(
 
 
 def _prepare_config(
+    manager: BuildConfigManager,
     command: str,
     base_dir: Optional[Path],
     config_path: Optional[str],
@@ -2712,7 +2609,6 @@ def _prepare_config(
     Returns (status, config_write_path). adddep/addcpmdep work without a config
     file, but an explicitly requested config must exist.
     """
-    manager = globals()["config_manager"]
     writes_config = command == "init"
     allow_missing = command in {"init", "adddep", "addcpmdep"}
     config_env = os.environ.get("BUILD_CONFIG_FILE")
@@ -2741,9 +2637,9 @@ def _prepare_config(
             return (2, None)
 
     if config_candidate is not None:
-        manager.set_config_path(config_candidate)
+        manager.config_path = config_candidate
         if config_candidate.exists():
-            result = _apply_config_file(config_candidate)
+            result = _apply_config_file(config_candidate, manager)
             if result != 0:
                 return (result, None)
         elif writes_config:
@@ -2752,15 +2648,15 @@ def _prepare_config(
             error(f"config file {config_candidate} not found")
             return (2, None)
 
-    _apply_env_overrides()
+    _apply_env_overrides(manager)
     project_root = _resolve_project_root(config_candidate)
-    result = _resolve_config_paths(project_root)
+    result = _resolve_config_paths(project_root, manager)
     if result != 0:
         return (result, None)
     return (0, config_write_path)
 
 
-def _run_adddep(args: Sequence[str]) -> int:
+def _run_adddep(manager: BuildConfigManager, args: Sequence[str]) -> int:
     if not args or len(args) > 4:
         error("usage: pycmkr adddep <name> [git_url] [--tag <tag_or_branch>]")
         return 2
@@ -2784,10 +2680,10 @@ def _run_adddep(args: Sequence[str]) -> int:
                 error("usage: pycmkr adddep <name> [git_url] [--tag <tag_or_branch>]")
                 return 2
 
-    return _add_dependency(name, git_url, git_tag)
+    return _add_dependency(manager, name, git_url, git_tag)
 
 
-def _run_addcpmdep(args: Sequence[str]) -> int:
+def _run_addcpmdep(manager: BuildConfigManager, args: Sequence[str]) -> int:
     if not args:
         error("usage: pycmkr addcpmdep <name> <git_url> [options]")
         return 2
@@ -2841,6 +2737,7 @@ def _run_addcpmdep(args: Sequence[str]) -> int:
         return 2
 
     return _add_cpm_dependency(
+        manager,
         name,
         git_url,
         git_tag,
@@ -2890,6 +2787,7 @@ def main() -> int:
     if args and args[0] == "--":
         args = args[1:]
 
+    manager = BuildConfigManager()
     base_dir = None
     project_name: Optional[str] = None
     if command == "init":
@@ -2910,15 +2808,15 @@ def main() -> int:
                 return 1
             project_name = _infer_project_name(base_dir)
 
-    status, config_write_path = _prepare_config(command, base_dir, config_path)
+    status, config_write_path = _prepare_config(manager, command, base_dir, config_path)
     if status != 0:
         return status
-    resolved_config = _resolve_config()
+    resolved_config = _resolve_config(manager)
 
     if command == "adddep":
-        return _run_adddep(args)
+        return _run_adddep(manager, args)
     if command == "addcpmdep":
-        return _run_addcpmdep(args)
+        return _run_addcpmdep(manager, args)
 
     if command == "init":
         if base_dir is None:
@@ -2933,22 +2831,24 @@ def main() -> int:
             except OSError as exc:
                 error(f"failed to create {base_dir}: {exc}")
                 return 1
-        return init_project(resolved_config, config_write_path, base_dir, project_name)
+        return init_project(
+            manager, resolved_config, config_write_path, base_dir, project_name
+        )
 
     if command == "configure":
-        _clean_if_compiler_mismatch(compiler)
-        return cmake_configure(compiler)
+        _clean_if_compiler_mismatch(resolved_config, compiler)
+        return cmake_configure(resolved_config, compiler)
     if command == "clean":
-        return clean_build_dir()
+        return clean_build_dir(resolved_config)
     if command == "build":
-        return ensure_built(compiler)
+        return ensure_built(resolved_config, compiler)
     if command == "run":
-        result = ensure_built(compiler)
+        result = ensure_built(resolved_config, compiler)
         if result != 0:
             return result
         return run_executable(resolved_config, args)
     if command == "test":
-        result = ensure_configured(compiler)
+        result = ensure_configured(resolved_config, compiler)
         if result != 0:
             return result
         target = resolved_config["default_test_target"]
@@ -2968,10 +2868,10 @@ def main() -> int:
                 return 2
         return run_tests(resolved_config, targets)
     if command == "all":
-        result = cmake_configure(compiler)
+        result = cmake_configure(resolved_config, compiler)
         if result != 0:
             return result
-        result = cmake_build()
+        result = cmake_build(resolved_config)
         if result != 0:
             return result
         return run_executable(resolved_config, args)

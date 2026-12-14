@@ -39,6 +39,7 @@ testpaths = ["tests"]
 
 [tool.pyright]
 include = ["src", "tests"]
+extraPaths = ["tests"]
 pythonVersion = "3.14"
 venvPath = "."
 venv = ".venv"
