@@ -278,6 +278,7 @@ def test_render_cmakelists_includes_dependency_and_project_options():
         False,
         "local_dep",
         "fetch_dep",
+        "cpm_dep",
     )
 
     assert "add_executable(app" in rendered
@@ -843,7 +844,7 @@ def test_render_cmakelists_fetch_function_with_tag():
     }
 
     rendered = main._render_cmakelists(
-        project, Path("deps.cmake"), False, "local_dep", "fetch_dep"
+        project, Path("deps.cmake"), False, "local_dep", "fetch_dep", "cpm_dep"
     )
 
     assert "function(fetch_dep name git_url [git_tag])" in rendered

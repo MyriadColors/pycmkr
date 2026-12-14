@@ -39,5 +39,11 @@ Issues = "https://github.com/MyriadColors/pycmkr/issues"
 markers = ["integration: requires cmake/ninja"]
 testpaths = ["tests"]
 
+[tool.pyright]
+include = ["src", "tests"]
+pythonVersion = "3.12"
+venvPath = "."
+venv = ".venv"
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/pycmkr"]
