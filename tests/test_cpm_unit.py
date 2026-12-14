@@ -172,6 +172,7 @@ def test_render_cmakelists_pins_and_verifies_cpm():
     assert 'message(FATAL_ERROR "Failed to fetch CPM.cmake' in rendered
     assert "if(NOT CPM_URL)" in rendered
     assert "if(NOT CPM_SHA256)" in rendered
+    assert "    DOWNLOAD_ONLY YES" in rendered
     for branch in (
         "ENV{XDG_CACHE_HOME}",
         "ENV{HOME}",

@@ -1748,7 +1748,7 @@ def _render_cmakelists(
             "    NAME ${name}",
             "    GIT_REPOSITORY ${git_url}",
             "    GIT_TAG ${ARG_GIT_TAG}",
-            "    DOWNLOAD_ONLY",
+            "    DOWNLOAD_ONLY YES",
             "  )",
             "",
             '  if(NOT ${name}_ADDED)',
