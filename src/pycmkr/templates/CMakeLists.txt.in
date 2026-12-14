@@ -1,0 +1,290 @@
+cmake_minimum_required(VERSION @MIN_CMAKE@)
+
+project(@PROJECT_NAME@ LANGUAGES @LANGUAGES@)
+
+@LANGUAGE_STANDARDS@
+@EXECUTABLES@
+set(PROJECT_TARGETS
+@TARGET_NAMES@
+)
+
+# Dependency helpers
+set(PROJECT_DEP_TARGETS ${PROJECT_TARGETS})
+
+function(project_link_dep_includes include_dirs)
+  if(NOT include_dirs)
+    return()
+  endif()
+  foreach(target_name IN LISTS PROJECT_DEP_TARGETS)
+    if(TARGET ${target_name})
+      target_include_directories(${target_name} PRIVATE ${include_dirs})
+    endif()
+  endforeach()
+endfunction()
+
+function(project_link_dep_libs libs)
+  if(NOT libs)
+    return()
+  endif()
+  foreach(target_name IN LISTS PROJECT_DEP_TARGETS)
+    if(TARGET ${target_name})
+      target_link_libraries(${target_name} PRIVATE ${libs})
+    endif()
+  endforeach()
+endfunction()
+
+function(@LOCAL_FN@ name)
+  if(WIN32)
+    message(FATAL_ERROR "Local dependency lookup is Linux-only. Provide a git URL instead.")
+  endif()
+
+  string(MAKE_C_IDENTIFIER "${name}" dep_id)
+  find_package(PkgConfig QUIET)
+  if(PKG_CONFIG_FOUND)
+    pkg_check_modules(${dep_id} QUIET ${name})
+  endif()
+
+  if(${dep_id}_FOUND)
+    project_link_dep_includes(${${dep_id}_INCLUDE_DIRS})
+    project_link_dep_libs(${${dep_id}_LIBRARIES})
+    return()
+  endif()
+
+  set(env_lib_paths)
+  foreach(var_name IN ITEMS LIBRARY_PATH LD_LIBRARY_PATH)
+    if(DEFINED ENV{${var_name}} AND NOT "$ENV{${var_name}}" STREQUAL "")
+      string(REPLACE ":" ";" paths "$ENV{${var_name}}")
+      list(APPEND env_lib_paths ${paths})
+    endif()
+  endforeach()
+
+  if(env_lib_paths)
+    set(lib_paths ${env_lib_paths})
+  else()
+    set(lib_paths /usr/lib /usr/local/lib /usr/lib64 /usr/local/lib64 /opt/lib /opt/local/lib)
+    file(GLOB opt_lib_dirs LIST_DIRECTORIES true /opt/*/lib /opt/*/lib64)
+    list(APPEND lib_paths ${opt_lib_dirs})
+  endif()
+
+  set(env_include_paths)
+  foreach(var_name IN ITEMS CPATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH)
+    if(DEFINED ENV{${var_name}} AND NOT "$ENV{${var_name}}" STREQUAL "")
+      string(REPLACE ":" ";" paths "$ENV{${var_name}}")
+      list(APPEND env_include_paths ${paths})
+    endif()
+  endforeach()
+
+  if(env_include_paths)
+    set(include_paths ${env_include_paths})
+  else()
+    set(include_paths /usr/include /usr/local/include /opt/include /opt/local/include)
+    file(GLOB opt_include_dirs LIST_DIRECTORIES true /opt/*/include)
+    list(APPEND include_paths ${opt_include_dirs})
+  endif()
+
+  set(header_candidates "${name}.h" "${name}/${name}.h")
+  find_library(${dep_id}_LIBRARY NAMES ${name} PATHS ${lib_paths})
+  find_path(${dep_id}_INCLUDE_DIR NAMES ${header_candidates} PATHS ${include_paths})
+
+  if(NOT (DEFINED ${dep_id}_INCLUDE_DIR AND ${dep_id}_INCLUDE_DIR))
+    foreach(base_path IN LISTS include_paths)
+      if(IS_DIRECTORY "${base_path}/${name}")
+        file(GLOB dep_headers "${base_path}/${name}/*.h")
+        if(dep_headers)
+          set(${dep_id}_INCLUDE_DIR "${base_path}")
+          break()
+        endif()
+      endif()
+    endforeach()
+  endif()
+
+  if(DEFINED ${dep_id}_LIBRARY AND ${dep_id}_LIBRARY)
+    project_link_dep_libs(${${dep_id}_LIBRARY})
+  endif()
+  if(DEFINED ${dep_id}_INCLUDE_DIR AND ${dep_id}_INCLUDE_DIR)
+    project_link_dep_includes(${${dep_id}_INCLUDE_DIR})
+  endif()
+
+  if(NOT (DEFINED ${dep_id}_LIBRARY AND ${dep_id}_LIBRARY)
+          AND NOT (DEFINED ${dep_id}_INCLUDE_DIR AND ${dep_id}_INCLUDE_DIR))
+    message(FATAL_ERROR "Dependency '${name}' not found. Provide a git URL or check the name (e.g., 'ryalib' vs 'raylib').")
+  endif()
+endfunction()
+
+function(@FETCH_FN@ name git_url [git_tag])
+  string(MAKE_C_IDENTIFIER "${name}" dep_id)
+  include(FetchContent)
+  if(DEFINED git_tag AND NOT "${git_tag}" STREQUAL "")
+    FetchContent_Declare(
+      ${dep_id}
+      GIT_REPOSITORY ${git_url}
+      GIT_TAG ${git_tag}
+    )
+  else()
+    FetchContent_Declare(
+      ${dep_id}
+      GIT_REPOSITORY ${git_url}
+      GIT_TAG HEAD
+    )
+  endif()
+  FetchContent_MakeAvailable(${dep_id})
+  if(TARGET ${name})
+    project_link_dep_libs(${name})
+  elseif(TARGET ${name}::${name})
+    project_link_dep_libs(${name}::${name})
+  else()
+    message(WARNING "Fetched '${name}' but no CMake target named '${name}' or '${name}::${name}' was found; link it manually.")
+  endif()
+endfunction()
+
+function(_cpm_path_is_noise file out_var)
+  set(noise FALSE)
+  foreach(segment IN ITEMS
+      "/examples/" "/tests/" "/test/" "/benchmarks/" "/docs/" "/samples/")
+    string(FIND "${file}" "${segment}" segment_index)
+    if(NOT segment_index EQUAL -1)
+      set(noise TRUE)
+      break()
+    endif()
+  endforeach()
+  set(${out_var} ${noise} PARENT_SCOPE)
+endfunction()
+
+function(_cpm_filter_noise_paths input_paths out_var)
+  set(result "")
+  foreach(path ${input_paths})
+    _cpm_path_is_noise("${path}" path_is_noise)
+    if(NOT path_is_noise)
+      list(APPEND result "${path}")
+    endif()
+  endforeach()
+  set(${out_var} "${result}" PARENT_SCOPE)
+endfunction()
+
+function(_cpm_detect_library_type lib_dir out_var)
+  set(found_sources FALSE)
+  file(GLOB_RECURSE source_files
+    "${lib_dir}/*.c" "${lib_dir}/*.cpp" "${lib_dir}/*.cc"
+    "${lib_dir}/*.cxx" "${lib_dir}/*.m" "${lib_dir}/*.mm"
+  )
+  _cpm_filter_noise_paths("${source_files}" library_sources)
+  if(library_sources)
+    set(found_sources TRUE)
+  endif()
+  set(${out_var} ${found_sources} PARENT_SCOPE)
+endfunction()
+
+function(_cpm_find_include_dirs lib_dir out_var)
+  set(candidates
+    "${lib_dir}/include"
+    "${lib_dir}/inc"
+    "${lib_dir}"
+    "${lib_dir}/headers"
+  )
+  set(result "")
+  foreach(candidate ${candidates})
+    if(EXISTS "${candidate}" AND IS_DIRECTORY "${candidate}")
+      file(GLOB header_files "${candidate}/*.h" "${candidate}/*.hpp")
+      if(header_files)
+        list(APPEND result "${candidate}")
+        break()
+      endif()
+    endif()
+  endforeach()
+  set(${out_var} "${result}" PARENT_SCOPE)
+endfunction()
+
+function(_cpm_find_source_files lib_dir patterns out_var)
+  set(result "")
+  foreach(pattern ${patterns})
+    file(GLOB_RECURSE files "${lib_dir}/${pattern}")
+    if(files)
+      list(APPEND result ${files})
+    endif()
+  endforeach()
+  _cpm_filter_noise_paths("${result}" filtered_sources)
+  set(${out_var} "${filtered_sources}" PARENT_SCOPE)
+endfunction()
+
+function(@CPM_FN@ name git_url)
+@CPM_BOOTSTRAP@
+  cmake_parse_arguments(
+    ARG
+    ""
+    "GIT_TAG;TYPE"
+    "INCLUDE_DIRS;SOURCES;COMPILE_OPTIONS;DEFINITIONS"
+    ${ARGN}
+  )
+
+  if(NOT ARG_GIT_TAG)
+    set(ARG_GIT_TAG "HEAD")
+  endif()
+
+  CPMAddPackage(
+    NAME ${name}
+    GIT_REPOSITORY ${git_url}
+    GIT_TAG ${ARG_GIT_TAG}
+    DOWNLOAD_ONLY YES
+  )
+
+  if(NOT ${name}_ADDED)
+    if(TARGET ${name})
+      project_link_dep_libs(${name})
+    endif()
+    return()
+  endif()
+
+  set(cpm_source_dir "${${name}_SOURCE_DIR}")
+
+  # pycmkr: examples/tests/benchmarks/docs/samples are skipped when
+  # detecting the library type and sources; pass TYPE or SOURCES to override.
+  if(NOT ARG_TYPE)
+    _cpm_detect_library_type("${cpm_source_dir}" has_sources)
+    if(has_sources)
+      set(ARG_TYPE "static")
+    else()
+      set(ARG_TYPE "header")
+    endif()
+  endif()
+
+  if(NOT ARG_INCLUDE_DIRS)
+    _cpm_find_include_dirs("${cpm_source_dir}" ARG_INCLUDE_DIRS)
+  endif()
+
+  if(ARG_TYPE STREQUAL "header")
+    add_library(${name} INTERFACE IMPORTED GLOBAL)
+    if(ARG_INCLUDE_DIRS)
+      target_include_directories(${name} INTERFACE ${ARG_INCLUDE_DIRS})
+    endif()
+  elseif(ARG_TYPE STREQUAL "static")
+    if(NOT ARG_SOURCES)
+      set(ARG_SOURCES "*.c" "*.cpp" "*.cc" "src/*.c" "src/*.cpp" "src/*.cc")
+    endif()
+    _cpm_find_source_files("${cpm_source_dir}" "${ARG_SOURCES}" detected_sources)
+    if(NOT detected_sources)
+      message(WARNING "No sources found for static library ${name} in ${cpm_source_dir}")
+    endif()
+    add_library(${name} STATIC ${detected_sources})
+    if(ARG_INCLUDE_DIRS)
+      target_include_directories(${name} PUBLIC ${ARG_INCLUDE_DIRS})
+    endif()
+  endif()
+
+  if(ARG_COMPILE_OPTIONS AND TARGET ${name})
+    target_compile_options(${name} PRIVATE ${ARG_COMPILE_OPTIONS})
+  endif()
+
+  if(ARG_DEFINITIONS AND TARGET ${name})
+    target_compile_definitions(${name} PRIVATE ${ARG_DEFINITIONS})
+  endif()
+
+  if(TARGET ${name})
+    project_link_dep_libs(${name})
+  endif()
+endfunction()
+
+@DEPENDENCY_CALLS@
+include("@DEPENDENCY_INCLUDE@" OPTIONAL)
+
+@PROJECT_OPTION_BLOCKS@
+@EXTRA_LINES@

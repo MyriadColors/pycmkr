@@ -5,7 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from pycmkr import cli as main
+from pycmkr.config import default_project_config
+from pycmkr.render import render_cmakelists
 
 
 STUB_CPM = """\
@@ -25,7 +26,7 @@ endfunction()
 
 
 def _write_project(tmp_path: Path) -> Path:
-    project = main._default_project_config()
+    project = default_project_config()
     project["name"] = "CpmProbe"
     root = tmp_path / "project"
     root.mkdir()
@@ -35,7 +36,7 @@ def _write_project(tmp_path: Path) -> Path:
         encoding="utf-8",
     )
     (root / "CMakeLists.txt").write_text(
-        main._render_cmakelists(
+        render_cmakelists(
             project,
             Path("dependencies.cmake"),
             False,
