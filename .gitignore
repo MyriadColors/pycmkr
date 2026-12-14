@@ -1,12 +1,9 @@
 dist
 .venv
-myproj
 .vscode
 .ruff_cache
-!README.md
-*.md
+.mypy_cache
 __pycache__
 .pytest_cache
-tests/__pycache__
-.mypy_cache
-test-project
+*.md
+!README.md

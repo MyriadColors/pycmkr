@@ -1,11 +1,11 @@
 """Command-line interface: usage, argument parsing and dispatch."""
 
-import importlib.metadata
 import os
 import sys
 from pathlib import Path
 from typing import Optional, Sequence
 
+from . import __version__
 from .cmake_backend import (
     clean_build_dir,
     clean_if_compiler_mismatch,
@@ -280,11 +280,7 @@ def main() -> int:
 
     command = sys.argv[1]
     if command in {"-v", "--version"}:
-        try:
-            version = importlib.metadata.version("pycmkr")
-        except importlib.metadata.PackageNotFoundError:
-            version = "0.1.0"
-        print(f"pycmkr {version}")
+        print(f"pycmkr {__version__}")
         return 0
     args = sys.argv[2:]
 

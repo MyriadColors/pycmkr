@@ -23,7 +23,7 @@ classifiers = [
 dependencies = []
 
 [project.optional-dependencies]
-dev = ["pytest"]
+dev = ["pytest>=8", "pyright"]
 
 [project.scripts]
 pycmkr = "pycmkr.cli:main"
