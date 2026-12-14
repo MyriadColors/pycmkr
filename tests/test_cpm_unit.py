@@ -80,7 +80,7 @@ def test_render_cmakelists_cpm(tmp_path):
     )
     assert 'include("${CPM_SOURCE_LOCATION}")' in output
     assert 'function(cpm_fn name git_url)' in output
-    assert 'cpm_fn("fmt" "https://github.com/fmtlib/fmt.git" GIT_TAG "10.0.0" )' in output
+    assert 'cpm_fn("fmt" "https://github.com/fmtlib/fmt.git" GIT_TAG "10.0.0")' in output
 
 def test_add_cpm_dependency_file_update(tmp_path, monkeypatch):
     dep_file = tmp_path / "dependencies.cmake"
@@ -100,4 +100,4 @@ def test_add_cpm_dependency_file_update(tmp_path, monkeypatch):
     assert res == 0
     
     contents = dep_file.read_text()
-    assert 'project_add_cpm_dependency("mylib" "https://github.com/user/mylib.git" GIT_TAG "v1.0" )' in contents
+    assert 'project_add_cpm_dependency("mylib" "https://github.com/user/mylib.git" GIT_TAG "v1.0")' in contents

@@ -894,3 +894,201 @@ def test_render_cmakelists_fetch_function_with_tag():
     assert 'if(DEFINED git_tag AND NOT "${git_tag}" STREQUAL "")' in rendered
     assert "GIT_TAG ${git_tag}" in rendered
     assert "GIT_TAG HEAD" in rendered
+
+
+def test_apply_config_file_accepts_empty_project(tmp_path):
+    path = tmp_path / "build_config.json"
+    path.write_text(json.dumps({"project": {}}), encoding="utf-8")
+
+    assert main._apply_config_file(path) == 0
+
+
+def test_apply_config_file_rejects_non_string_test_targets(tmp_path):
+    path = tmp_path / "build_config.json"
+    path.write_text(json.dumps({"test_targets": ["a", 1]}), encoding="utf-8")
+
+    assert main._apply_config_file(path) == 1
+
+
+def test_apply_config_file_rejects_quote_in_include_dirs(tmp_path):
+    path = tmp_path / "build_config.json"
+    path.write_text(
+        json.dumps({"project": {"include_dirs": ['inc" break']}}), encoding="utf-8"
+    )
+
+    assert main._apply_config_file(path) == 1
+
+
+def test_apply_config_file_rejects_semicolon_in_main_target(tmp_path):
+    path = tmp_path / "build_config.json"
+    path.write_text(
+        json.dumps({"project": {"main_target": "app;message(FATAL_ERROR x)"}}),
+        encoding="utf-8",
+    )
+
+    assert main._apply_config_file(path) == 1
+
+
+def test_apply_config_file_rejects_newline_in_extra_cmake_lines(tmp_path):
+    path = tmp_path / "build_config.json"
+    path.write_text(
+        json.dumps({"project": {"extra_cmake_lines": ["one\ntwo"]}}),
+        encoding="utf-8",
+    )
+
+    assert main._apply_config_file(path) == 1
+
+
+def test_validate_dependencies_rejects_unknown_type():
+    result, validated = main._validate_dependencies(
+        {"fmt": {"git_url": "https://github.com/fmtlib/fmt.git", "type": "bogus"}}
+    )
+
+    assert result == 1
+    assert validated is None
+
+
+def test_render_cmakelists_escapes_dependency_values():
+    project = main._default_project_config()
+    project["dependencies"] = {
+        "fmt": {"git_url": "https://github.com/fmtlib/fmt.git", "git_tag": 'v1"0'}
+    }
+
+    rendered = main._render_cmakelists(
+        project, Path("deps.cmake"), False, "local_dep", "fetch_dep", "cpm_dep"
+    )
+
+    assert 'GIT_TAG "v1\\"0"' in rendered
+
+
+def test_run_cmd_reports_missing_command(capsys):
+    assert main.run_cmd(["pycmkr-definitely-not-a-command"]) == 127
+    assert "command not found" in capsys.readouterr().err
+
+
+def test_add_dependency_rejects_unsafe_name():
+    assert main._add_dependency("bad name", None) == 2
+    assert main._add_dependency('bad"name', None) == 2
+
+
+def test_add_cpm_dependency_rejects_unknown_type(tmp_path):
+    main.config_manager.set_project_root(tmp_path)
+    main.config_manager.set_dependency_file_resolved(tmp_path / "dependencies.cmake")
+
+    result = main._add_cpm_dependency(
+        "json", "https://github.com/nlohmann/json.git", lib_type="bogus"
+    )
+
+    assert result == 2
+    assert not (tmp_path / "dependencies.cmake").exists()
+
+
+def test_add_cpm_dependency_rejects_unknown_source(tmp_path):
+    main.config_manager.set_project_root(tmp_path)
+    main.config_manager.set_dependency_file_resolved(tmp_path / "dependencies.cmake")
+
+    assert main._add_cpm_dependency("mylib", "local/path") == 2
+
+
+def test_add_cpm_dependency_accepts_existing_local_path(tmp_path):
+    library = tmp_path / "vendor" / "mylib"
+    library.mkdir(parents=True)
+    main.config_manager.set_project_root(tmp_path)
+    main.config_manager.set_dependency_file_resolved(tmp_path / "dependencies.cmake")
+
+    assert main._add_cpm_dependency("mylib", str(library)) == 0
+    contents = (tmp_path / "dependencies.cmake").read_text(encoding="utf-8")
+    assert f'project_add_cpm_dependency("mylib" "{library}")' in contents
+
+
+def test_add_cpm_dependency_is_idempotent(tmp_path):
+    main.config_manager.set_project_root(tmp_path)
+    main.config_manager.set_dependency_file_resolved(tmp_path / "dependencies.cmake")
+    url = "https://github.com/nlohmann/json.git"
+
+    assert main._add_cpm_dependency("json", url) == 0
+    first = (tmp_path / "dependencies.cmake").read_text(encoding="utf-8")
+    assert main._add_cpm_dependency("json", url) == 0
+    second = (tmp_path / "dependencies.cmake").read_text(encoding="utf-8")
+
+    assert first == second
+    assert second.count('project_add_cpm_dependency("json"') == 1
+
+
+def test_add_dependency_appends_newline_to_file_without_trailing_newline(tmp_path):
+    dependency_file = tmp_path / "dependencies.cmake"
+    dependency_file.write_text(
+        'project_add_local_dependency("raylib")', encoding="utf-8"
+    )
+    main.config_manager.set_project_root(tmp_path)
+    main.config_manager.set_dependency_file_resolved(dependency_file)
+
+    assert main._add_dependency("fmt", "https://github.com/fmtlib/fmt.git") == 0
+
+    lines = dependency_file.read_text(encoding="utf-8").splitlines()
+    assert lines[0] == 'project_add_local_dependency("raylib")'
+    assert (
+        lines[1]
+        == 'project_add_fetch_dependency("fmt" "https://github.com/fmtlib/fmt.git")'
+    )
+
+
+def test_add_dependency_propagates_dependency_file_failure(tmp_path, monkeypatch):
+    main.config_manager.set_project_root(tmp_path)
+    main.config_manager.set_dependency_file_resolved(tmp_path / "dependencies.cmake")
+    monkeypatch.setattr(main, "_write_text_file", lambda path, contents: 1)
+
+    assert main._add_dependency("fmt", "https://github.com/fmtlib/fmt.git") == 1
+
+
+def test_add_dependency_uses_configured_dependency_file(tmp_path, monkeypatch):
+    (tmp_path / "deps").mkdir()
+    (tmp_path / "build_config.json").write_text(
+        json.dumps({"dependency_file": "deps/custom.cmake"}), encoding="utf-8"
+    )
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["pycmkr", "adddep", "raylib", "https://github.com/raysan5/raylib.git"],
+    )
+
+    assert main.main() == 0
+
+    contents = (tmp_path / "deps" / "custom.cmake").read_text(encoding="utf-8")
+    assert (
+        'project_add_fetch_dependency("raylib" "https://github.com/raysan5/raylib.git")'
+        in contents
+    )
+
+
+def test_add_dependency_honours_config_option(tmp_path, monkeypatch):
+    project_dir = tmp_path / "project"
+    project_dir.mkdir()
+    config_path = project_dir / "custom.json"
+    config_path.write_text(json.dumps({"dependency_file": "deps.cmake"}), encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "pycmkr",
+            "adddep",
+            "raylib",
+            "https://github.com/raysan5/raylib.git",
+            "--config",
+            str(config_path),
+        ],
+    )
+
+    assert main.main() == 0
+    assert (project_dir / "deps.cmake").exists()
+
+
+def test_init_rejects_cmake_token_from_env(tmp_path, monkeypatch):
+    target = tmp_path / "project"
+    monkeypatch.setenv("MAIN_TARGET", "app;message(FATAL_ERROR x)")
+    monkeypatch.setattr(sys, "argv", ["pycmkr", "init", str(target)])
+
+    assert main.main() == 1
+    assert not (target / "CMakeLists.txt").exists()

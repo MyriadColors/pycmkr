@@ -13,6 +13,7 @@ import sysconfig
 from pathlib import Path
 from typing import (
     Iterable,
+    Literal,
     Mapping,
     Optional,
     Sequence,
@@ -365,9 +366,15 @@ def run_cmd(
     print("+", " ".join(shlex.quote(part) for part in cmd))
     try:
         subprocess.run(cmd, cwd=str(cwd) if cwd else None, check=True, env=env)
+    except FileNotFoundError:
+        error(f"command not found: {cmd[0]}. Install it or add it to PATH.")
+        return 127
     except subprocess.CalledProcessError as exc:
         error(f"command failed with exit code {exc.returncode}")
         return exc.returncode
+    except OSError as exc:
+        error(f"failed to run {cmd[0]}: {exc}")
+        return 1
     return 0
 
 
@@ -588,6 +595,104 @@ def _validate_optional_string(value: object, field_name: str) -> StringValidatio
     return (1, None)
 
 
+def _cmake_token_problem(value: str) -> Optional[str]:
+    """Return a problem description for values emitted into bare CMake positions."""
+    for char in ('"', ";", "\n", "\r"):
+        if char in value:
+            return f"must not contain {char!r}"
+    return None
+
+
+def _validate_cmake_token(value: str, field_name: str) -> StringValidationResult:
+    problem = _cmake_token_problem(value)
+    if problem:
+        error(f"config {field_name} {problem}")
+        return (1, None)
+    return (0, value)
+
+
+_BARE_STRING_FIELDS: tuple[
+    Literal["min_cmake", "c_standard", "cxx_standard", "main_target"], ...
+] = ("min_cmake", "c_standard", "cxx_standard", "main_target")
+
+_BARE_LIST_FIELDS: tuple[
+    Literal[
+        "languages",
+        "main_sources",
+        "include_dirs",
+        "definitions",
+        "compile_options",
+        "link_libraries",
+    ],
+    ...,
+] = (
+    "languages",
+    "main_sources",
+    "include_dirs",
+    "definitions",
+    "compile_options",
+    "link_libraries",
+)
+
+_ALLOWED_DEPENDENCY_TYPES = ("header", "static")
+
+
+def _validate_renderable_values(project: Mapping[str, object]) -> int:
+    """Reject values that would break CMake syntax when emitted without quotes."""
+    for field in _BARE_STRING_FIELDS:
+        value = project.get(field)
+        if isinstance(value, str):
+            result, _ = _validate_cmake_token(value, f"project.{field}")
+            if result:
+                return 1
+
+    for field in _BARE_LIST_FIELDS:
+        values = project.get(field)
+        if not isinstance(values, list):
+            continue
+        for index, value in enumerate(values):
+            if not isinstance(value, str):
+                continue
+            result, _ = _validate_cmake_token(value, f"project.{field}[{index}]")
+            if result:
+                return 1
+
+    test_targets = project.get("test_targets")
+    if isinstance(test_targets, list):
+        for index, entry in enumerate(test_targets):
+            if not isinstance(entry, dict):
+                continue
+            name = entry.get("name")
+            if isinstance(name, str):
+                result, _ = _validate_cmake_token(
+                    name, f"project.test_targets[{index}].name"
+                )
+                if result:
+                    return 1
+            sources = entry.get("sources")
+            if not isinstance(sources, list):
+                continue
+            for source_index, source in enumerate(sources):
+                if not isinstance(source, str):
+                    continue
+                result, _ = _validate_cmake_token(
+                    source, f"project.test_targets[{index}].sources[{source_index}]"
+                )
+                if result:
+                    return 1
+
+    extra_lines = project.get("extra_cmake_lines")
+    if isinstance(extra_lines, list):
+        for index, line in enumerate(extra_lines):
+            if isinstance(line, str) and ("\n" in line or "\r" in line):
+                error(
+                    f"config project.extra_cmake_lines[{index}] must be a single line"
+                )
+                return 1
+
+    return 0
+
+
 def _validate_test_target(entry: object, index: int) -> TestTargetValidationResult:
     """Validate a single test target entry from config.
 
@@ -664,6 +769,14 @@ def _validate_dependencies(
                 return (1, None)
             if valid_list is not None:
                 dep_norm[field] = valid_list
+
+        dep_type = dep_norm.get("type")
+        if dep_type is not None and dep_type not in _ALLOWED_DEPENDENCY_TYPES:
+            error(
+                f"dependencies.{name}.type must be one of: "
+                + ", ".join(_ALLOWED_DEPENDENCY_TYPES)
+            )
+            return (1, None)
 
         # Binary urls dict
         binary_urls = config_dict.get("binary_urls")
@@ -925,6 +1038,9 @@ def _validate_and_normalize_project(
     if result:
         return (1, {})
 
+    if _validate_renderable_values(normalized):
+        return (1, {})
+
     return (0, normalized)
 
 
@@ -956,7 +1072,7 @@ def _apply_config_file(path: Path) -> int:
             error(f"config file {path} project must be an object")
             return 1
         result, normalized = _validate_and_normalize_project(project)
-        if result or not normalized:
+        if result:
             return 1
         current = manager.project.copy()
         current.update(normalized)
@@ -1599,38 +1715,39 @@ def _render_cmakelists(
             if not git_url:
                 continue
 
-            cmd = [f'{cpm_fn}("{dep_name}" "{git_url}"']
+            cmd = [
+                f'{cpm_fn}("{_cmake_escape(dep_name)}" "{_cmake_escape(git_url)}"'
+            ]
 
             git_tag = dep_config.get("git_tag")
             if git_tag is not None:
-                cmd.append(f'GIT_TAG "{git_tag}"')
+                cmd.append(f'GIT_TAG "{_cmake_escape(git_tag)}"')
 
             lib_type = dep_config.get("type")
             if lib_type is not None:
-                cmd.append(f'TYPE "{lib_type}"')
+                cmd.append(f'TYPE "{_cmake_escape(lib_type)}"')
 
             include_dirs = dep_config.get("include_dirs")
             if include_dirs is not None:
-                dirs = ";".join(include_dirs)
+                dirs = ";".join(_cmake_escape(entry) for entry in include_dirs)
                 cmd.append(f'INCLUDE_DIRS "{dirs}"')
 
             sources = dep_config.get("sources")
             if sources is not None:
-                srcs = ";".join(sources)
+                srcs = ";".join(_cmake_escape(entry) for entry in sources)
                 cmd.append(f'SOURCES "{srcs}"')
 
             compile_options = dep_config.get("compile_options")
             if compile_options is not None:
-                opts = ";".join(compile_options)
+                opts = ";".join(_cmake_escape(entry) for entry in compile_options)
                 cmd.append(f'COMPILE_OPTIONS "{opts}"')
 
             definitions = dep_config.get("definitions")
             if definitions is not None:
-                defs = ";".join(definitions)
+                defs = ";".join(_cmake_escape(entry) for entry in definitions)
                 cmd.append(f'DEFINITIONS "{defs}"')
 
-            cmd.append(")")
-            lines.append(" ".join(cmd))
+            lines.append(" ".join(cmd) + ")")
         lines.append("")
 
     if dependency_file_abs:
@@ -1764,6 +1881,8 @@ def init_project(
 ) -> int:
     """Create starter config and CMake files if they do not exist."""
     project = config["project"]
+    if _validate_renderable_values(project):
+        return 1
     sanitized_project_name = (
         _sanitize_project_name(project_name) if project_name else None
     )
@@ -1832,11 +1951,13 @@ def usage() -> None:
     print("")
     print("options:")
     print("  --cc <path>      use a specific C compiler for configuration")
-    print("  --config <path>  load build defaults from a JSON file")
+    print("  --config <path>  load build defaults from a JSON file (any command)")
     print("  --tag <tag>      specify git tag or branch for adddep/addcpmdep")
     print("  --type <t>       specify library type for addcpmdep (header|static)")
     print("  --include <p>    specify include dirs for addcpmdep (semicolon-separated)")
     print("  --sources <p>    specify source patterns for addcpmdep (semicolon-separated)")
+    print("  --compile-options <p>  compile options for addcpmdep (semicolon-separated)")
+    print("  --definitions <p>      definitions for addcpmdep (semicolon-separated)")
     print("")
     print("examples:")
     print("  pycmkr build")
@@ -1861,21 +1982,37 @@ def _dependency_file_path() -> Path:
     return manager.dependency_file_resolved or manager.dependency_file
 
 
-def _ensure_dependency_file() -> None:
+def _append_line(path: Path, line: str) -> int:
+    """Append one line to a file, creating it and preserving a trailing newline."""
+    try:
+        existing = path.read_bytes() if path.exists() else b""
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as handle:
+            if existing and not existing.endswith(b"\n"):
+                handle.write("\n")
+            handle.write(line + "\n")
+    except OSError as exc:
+        error(f"failed to update {path}: {exc}")
+        return 1
+    return 0
+
+
+def _ensure_dependency_file() -> int:
     path = _dependency_file_path()
     if path.exists():
-        return
+        return 0
     manager = globals()["config_manager"]
     header = [
-        "# This file is managed by pycmkr -adddep.",
+        "# This file is managed by pycmkr (adddep, cpm).",
         "# Add custom dependencies with the helpers below.",
         "#",
         "# Examples:",
         f'#   {manager.dependency_local_function}("raylib")',
         f'#   {manager.dependency_fetch_function}("raylib" "https://github.com/raysan5/raylib.git")',
+        f'#   {manager.dependency_cpm_function}("nlohmann_json" "https://github.com/nlohmann/json.git" GIT_TAG "v3.11.2")',
         "",
     ]
-    _write_text_file(path, "\n".join(header) + "\n")
+    return _write_text_file(path, "\n".join(header) + "\n")
 
 
 def _cmake_call_first_arg(line: str, function: str) -> Optional[str]:
@@ -1944,11 +2081,14 @@ def _headers_found(paths: Iterable[Path], name: str) -> bool:
 def _pkg_config_exists(name: str) -> bool:
     if not shutil.which("pkg-config"):
         return False
-    result = subprocess.run(
-        ["pkg-config", "--exists", name],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
+    try:
+        result = subprocess.run(
+            ["pkg-config", "--exists", name],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    except OSError:
+        return False
     return result.returncode == 0
 
 
@@ -2140,6 +2280,63 @@ def _validate_git_url(url: str) -> tuple[bool, Optional[str]]:
     return False, "URL must start with 'https://' or 'git@'"
 
 
+_ALLOWED_DEP_NAME_CHARS = set(
+    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-"
+)
+
+
+def _dep_name_problem(name: str) -> Optional[str]:
+    for char in name:
+        if char not in _ALLOWED_DEP_NAME_CHARS:
+            return (
+                "dependency name may only contain letters, digits, "
+                f"'_', '.' and '-' (got {char!r})"
+            )
+    return None
+
+
+def _ref_problem(value: str) -> Optional[str]:
+    for char in ("\n", "\r", ";", "#", '"'):
+        if char in value:
+            return "tag/branch contains invalid characters"
+    return None
+
+
+def _git_url_problem(url: str) -> Optional[str]:
+    is_valid, message = _validate_git_url(url)
+    if is_valid:
+        return None
+    return message or "URL is not valid"
+
+
+def _cpm_source_problem(source: str) -> Optional[str]:
+    lowered = source.lower()
+    if "://" in lowered or lowered.startswith("git@"):
+        return _git_url_problem(source)
+    if not (
+        source.startswith("./")
+        or source.startswith("../")
+        or Path(source).expanduser().is_absolute()
+    ):
+        return (
+            "dependency source must be a git URL or a path starting with "
+            "'./', '../' or '/'"
+        )
+    if not Path(source).expanduser().exists():
+        return f"dependency path does not exist: {source}"
+    return None
+
+
+def _cli_token_problem(values: Sequence[str]) -> Optional[str]:
+    for value in values:
+        if not value.strip():
+            return "entries must not be empty"
+        problem = _cmake_token_problem(value)
+        if problem:
+            return f"{value!r} {problem}"
+    return None
+
+
 def _add_dependency(
     name: str, git_url: Optional[str], git_tag: Optional[str] = None
 ) -> int:
@@ -2147,64 +2344,63 @@ def _add_dependency(
     if not name:
         error("usage: pycmkr adddep <name> [git_url] [--tag <tag_or_branch>]")
         return 2
-    if "\n" in name or "\r" in name:
-        error("dependency name must not include newlines")
+    problem = _dep_name_problem(name)
+    if problem:
+        error(problem)
         return 2
 
     if git_url:
         if "\n" in git_url or "\r" in git_url:
             error("dependency URL must not include newlines")
             return 2
-        is_valid, error_msg = _validate_git_url(git_url)
-        if not is_valid:
-            assert error_msg is not None, (
-                "error_msg should be set when is_valid is False"
-            )
-            error(error_msg)
+        problem = _git_url_problem(git_url)
+        if problem:
+            error(problem)
             return 2
 
     if git_tag:
-        if "\n" in git_tag or "\r" in git_tag:
-            error("tag/branch must not include newlines")
-            return 2
-        if ";" in git_tag or "#" in git_tag or '"' in git_tag:
-            error("tag/branch contains invalid characters")
+        problem = _ref_problem(git_tag)
+        if problem:
+            error(problem)
             return 2
 
     if _dependency_exists(name):
         info(f"dependency '{name}' already exists in {_dependency_file_path()}")
         return 0
 
-    if not git_url:
-        if not _local_dependency_found(name):
-            error(
-                f"dependency '{name}' not found locally. "
-                "Provide a git URL or check the name (e.g., 'ryalib' vs 'raylib')."
-            )
-            return 2
+    if not git_url and not _local_dependency_found(name):
+        error(
+            f"dependency '{name}' not found locally. "
+            "Provide a git URL or check the name (e.g., 'ryalib' vs 'raylib')."
+        )
+        return 2
 
-    _ensure_dependency_file()
+    result = _ensure_dependency_file()
+    if result != 0:
+        return result
+
     path = _dependency_file_path()
-    escaped_name = _cmake_escape(name)
     manager = globals()["config_manager"]
-    try:
-        with path.open("a", encoding="utf-8") as handle:
-            if git_url:
-                escaped_url = _cmake_escape(git_url)
-                if git_tag:
-                    escaped_tag = _cmake_escape(git_tag)
-                    handle.write(
-                        f'{manager.dependency_fetch_function}("{escaped_name}" "{escaped_url}" "{escaped_tag}")\n'
-                    )
-                else:
-                    handle.write(
-                        f'{manager.dependency_fetch_function}("{escaped_name}" "{escaped_url}")\n'
-                    )
-            else:
-                handle.write(f'{manager.dependency_local_function}("{escaped_name}")\n')
-    except OSError as exc:
-        error(f"failed to update {path}: {exc}")
-        return 1
+    escaped_name = _cmake_escape(name)
+    if git_url:
+        escaped_url = _cmake_escape(git_url)
+        if git_tag:
+            escaped_tag = _cmake_escape(git_tag)
+            line = (
+                f'{manager.dependency_fetch_function}('
+                f'"{escaped_name}" "{escaped_url}" "{escaped_tag}")'
+            )
+        else:
+            line = (
+                f'{manager.dependency_fetch_function}'
+                f'("{escaped_name}" "{escaped_url}")'
+            )
+    else:
+        line = f'{manager.dependency_local_function}("{escaped_name}")'
+
+    result = _append_line(path, line)
+    if result != 0:
+        return result
 
     info(f"added dependency '{name}' to {path}")
     return 0
@@ -2224,62 +2420,71 @@ def _add_cpm_dependency(
     if not name:
         error("usage: pycmkr addcpmdep <name> <git_url> [options]")
         return 2
-    if "\n" in name or "\r" in name:
-        error("dependency name must not include newlines")
+    problem = _dep_name_problem(name)
+    if problem:
+        error(problem)
         return 2
 
     if "\n" in git_url or "\r" in git_url:
         error("dependency URL must not include newlines")
         return 2
-    
-    if "://" in git_url or "@" in git_url:
-         is_valid, error_msg = _validate_git_url(git_url)
-         if not is_valid:
-             assert error_msg is not None
-             error(error_msg)
-             return 2
+    problem = _cpm_source_problem(git_url)
+    if problem:
+        error(problem)
+        return 2
 
     if git_tag:
-        if "\n" in git_tag or "\r" in git_tag:
-            error("tag/branch must not include newlines")
+        problem = _ref_problem(git_tag)
+        if problem:
+            error(problem)
             return 2
-        if ";" in git_tag or "#" in git_tag or '"' in git_tag:
-            error("tag/branch contains invalid characters")
+
+    if lib_type is not None and lib_type not in _ALLOWED_DEPENDENCY_TYPES:
+        error("--type must be one of: " + ", ".join(_ALLOWED_DEPENDENCY_TYPES))
+        return 2
+
+    for option, values in (
+        ("--include", include_dirs),
+        ("--sources", sources),
+        ("--compile-options", compile_options),
+        ("--definitions", definitions),
+    ):
+        if values is None:
+            continue
+        problem = _cli_token_problem(values)
+        if problem:
+            error(f"{option}: {problem}")
             return 2
 
     if _dependency_exists(name):
         info(f"dependency '{name}' already exists in {_dependency_file_path()}")
         return 0
 
-    _ensure_dependency_file()
+    result = _ensure_dependency_file()
+    if result != 0:
+        return result
+
     path = _dependency_file_path()
-    escaped_name = _cmake_escape(name)
-    escaped_url = _cmake_escape(git_url)
     manager = globals()["config_manager"]
-    try:
-        with path.open("a", encoding="utf-8") as handle:
-            cmd = [f'{manager.dependency_cpm_function}("{escaped_name}" "{escaped_url}"']
-            if git_tag:
-                cmd.append(f'GIT_TAG "{_cmake_escape(git_tag)}"')
-            if lib_type:
-                cmd.append(f'TYPE "{_cmake_escape(lib_type)}"')
-            if include_dirs:
-                val = ";".join(_cmake_escape(d) for d in include_dirs)
-                cmd.append(f'INCLUDE_DIRS "{val}"')
-            if sources:
-                val = ";".join(_cmake_escape(s) for s in sources)
-                cmd.append(f'SOURCES "{val}"')
-            if compile_options:
-                val = ";".join(_cmake_escape(o) for o in compile_options)
-                cmd.append(f'COMPILE_OPTIONS "{val}"')
-            if definitions:
-                val = ";".join(_cmake_escape(d) for d in definitions)
-                cmd.append(f'DEFINITIONS "{val}"')
-            cmd.append(")")
-            handle.write(" ".join(cmd) + "\n")
-    except OSError as exc:
-        error(f"failed to update {path}: {exc}")
-        return 1
+    args = [f'"{_cmake_escape(name)}"', f'"{_cmake_escape(git_url)}"']
+    if git_tag:
+        args.append(f'GIT_TAG "{_cmake_escape(git_tag)}"')
+    if lib_type:
+        args.append(f'TYPE "{_cmake_escape(lib_type)}"')
+    for option, values in (
+        ("INCLUDE_DIRS", include_dirs),
+        ("SOURCES", sources),
+        ("COMPILE_OPTIONS", compile_options),
+        ("DEFINITIONS", definitions),
+    ):
+        if values:
+            joined = ";".join(_cmake_escape(value) for value in values)
+            args.append(f'{option} "{joined}"')
+    line = f"{manager.dependency_cpm_function}({' '.join(args)})"
+
+    result = _append_line(path, line)
+    if result != 0:
+        return result
 
     info(f"added cpm dependency '{name}' to {path}")
     return 0
@@ -2297,6 +2502,202 @@ def ensure_built(compiler: Optional[str] = None) -> int:
     if result != 0:
         return result
     return cmake_build()
+
+
+def _parse_global_options(
+    args: Sequence[str],
+) -> tuple[int, Optional[str], Optional[str], list[str]]:
+    """Split --cc/--config out of the argument list for every command."""
+    compiler: Optional[str] = None
+    config_path: Optional[str] = None
+    parsed_args: list[str] = []
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        if arg == "--":
+            parsed_args.extend(args[index:])
+            break
+        if arg == "--config":
+            if index + 1 >= len(args) or args[index + 1] == "--":
+                error("usage: --config <path>")
+                return (2, None, None, [])
+            config_path = args[index + 1]
+            index += 2
+            continue
+        if arg.startswith("--config="):
+            config_path = arg.split("=", 1)[1]
+            if not config_path:
+                error("usage: --config <path>")
+                return (2, None, None, [])
+            index += 1
+            continue
+        if arg == "--cc":
+            if index + 1 >= len(args) or args[index + 1] == "--":
+                error("usage: --cc <compiler>")
+                return (2, None, None, [])
+            compiler = args[index + 1]
+            index += 2
+            continue
+        if arg.startswith("--cc="):
+            compiler = arg.split("=", 1)[1]
+            if not compiler:
+                error("usage: --cc <compiler>")
+                return (2, None, None, [])
+            index += 1
+            continue
+        parsed_args.append(arg)
+        index += 1
+    return (0, compiler, config_path, parsed_args)
+
+
+def _prepare_config(
+    command: str,
+    base_dir: Optional[Path],
+    config_path: Optional[str],
+) -> tuple[int, Optional[Path]]:
+    """Discover, load and apply configuration for any command.
+
+    Returns (status, config_write_path). adddep/addcpmdep work without a config
+    file, but an explicitly requested config must exist.
+    """
+    manager = globals()["config_manager"]
+    writes_config = command == "init"
+    allow_missing = command in {"init", "adddep", "addcpmdep"}
+    config_env = os.environ.get("BUILD_CONFIG_FILE")
+    explicit_config = config_path is not None or bool(config_env)
+    known_configs = [DEFAULT_CONFIG_FILE_NAME]
+    config_write_path: Optional[Path] = None
+    config_candidate: Optional[Path] = None
+
+    if writes_config and base_dir is not None and not explicit_config:
+        config_candidate = base_dir / known_configs[0]
+        config_write_path = config_candidate
+    elif config_path is not None:
+        base = base_dir if writes_config and base_dir is not None else Path.cwd()
+        config_candidate, _ = _expand_and_normalize(config_path, base)
+    elif config_env:
+        config_candidate, _ = _expand_and_normalize(config_env, Path.cwd())
+    else:
+        config_candidate = _discover_config_path(Path.cwd(), known_configs)
+
+    if config_candidate is None:
+        if writes_config and base_dir is not None:
+            config_candidate = base_dir / known_configs[0]
+            config_write_path = config_candidate
+        elif not allow_missing:
+            error("no build config found; pass --config or set BUILD_CONFIG_FILE")
+            return (2, None)
+
+    if config_candidate is not None:
+        manager.set_config_path(config_candidate)
+        if config_candidate.exists():
+            result = _apply_config_file(config_candidate)
+            if result != 0:
+                return (result, None)
+        elif writes_config:
+            config_write_path = config_candidate
+        elif explicit_config:
+            error(f"config file {config_candidate} not found")
+            return (2, None)
+
+    _apply_env_overrides()
+    project_root = _resolve_project_root(config_candidate)
+    result = _resolve_config_paths(project_root)
+    if result != 0:
+        return (result, None)
+    return (0, config_write_path)
+
+
+def _run_adddep(args: Sequence[str]) -> int:
+    if not args or len(args) > 4:
+        error("usage: pycmkr adddep <name> [git_url] [--tag <tag_or_branch>]")
+        return 2
+    name = args[0]
+    git_url: Optional[str] = None
+    git_tag: Optional[str] = None
+
+    index = 1
+    while index < len(args):
+        if args[index] == "--tag":
+            if index + 1 >= len(args):
+                error("usage: --tag requires a value")
+                return 2
+            git_tag = args[index + 1]
+            index += 2
+        else:
+            if git_url is None:
+                git_url = args[index]
+                index += 1
+            else:
+                error("usage: pycmkr adddep <name> [git_url] [--tag <tag_or_branch>]")
+                return 2
+
+    return _add_dependency(name, git_url, git_tag)
+
+
+def _run_addcpmdep(args: Sequence[str]) -> int:
+    if not args:
+        error("usage: pycmkr addcpmdep <name> <git_url> [options]")
+        return 2
+    name = args[0]
+    git_url: Optional[str] = None
+    git_tag: Optional[str] = None
+    lib_type: Optional[str] = None
+    include_dirs: Optional[list[str]] = None
+    sources: Optional[list[str]] = None
+    compile_options: Optional[list[str]] = None
+    definitions: Optional[list[str]] = None
+
+    index = 1
+    while index < len(args):
+        arg = args[index]
+        if arg in {
+            "--tag",
+            "--type",
+            "--include",
+            "--sources",
+            "--compile-options",
+            "--definitions",
+        }:
+            if index + 1 >= len(args):
+                error(f"usage: {arg} requires a value")
+                return 2
+            value = args[index + 1]
+            if arg == "--tag":
+                git_tag = value
+            elif arg == "--type":
+                lib_type = value
+            elif arg == "--include":
+                include_dirs = value.split(";")
+            elif arg == "--sources":
+                sources = value.split(";")
+            elif arg == "--compile-options":
+                compile_options = value.split(";")
+            else:
+                definitions = value.split(";")
+            index += 2
+        else:
+            if git_url is None:
+                git_url = arg
+                index += 1
+            else:
+                error("usage: pycmkr addcpmdep <name> <git_url> [options]")
+                return 2
+
+    if not git_url:
+        error("usage: pycmkr addcpmdep <name> <git_url> [options]")
+        return 2
+
+    return _add_cpm_dependency(
+        name,
+        git_url,
+        git_tag,
+        lib_type,
+        include_dirs,
+        sources,
+        compile_options,
+        definitions,
+    )
 
 
 def main() -> int:
@@ -2331,149 +2732,9 @@ def main() -> int:
     if command in {"help", "-h", "--help"}:
         usage()
         return 0
-    if command == "adddep":
-        if not args or len(args) > 4:
-            error("usage: pycmkr adddep <name> [git_url] [--tag <tag_or_branch>]")
-            return 2
-        name = args[0]
-        git_url = None
-        git_tag = None
-
-        i = 1
-        while i < len(args):
-            if args[i] == "--tag":
-                if i + 1 >= len(args):
-                    error("usage: --tag requires a value")
-                    return 2
-                git_tag = args[i + 1]
-                i += 2
-            else:
-                if git_url is None:
-                    git_url = args[i]
-                    i += 1
-                else:
-                    error(
-                        "usage: pycmkr adddep <name> [git_url] [--tag <tag_or_branch>]"
-                    )
-                    return 2
-
-        return _add_dependency(name, git_url, git_tag)
-
-    if command == "addcpmdep":
-        if not args:
-            error("usage: pycmkr addcpmdep <name> <git_url> [options]")
-            return 2
-        name = args[0]
-        git_url = None
-        git_tag = None
-        lib_type = None
-        include_dirs = None
-        sources = None
-        compile_options = None
-        definitions = None
-
-        i = 1
-        while i < len(args):
-            if args[i] == "--tag":
-                if i + 1 >= len(args):
-                    error("usage: --tag requires a value")
-                    return 2
-                git_tag = args[i + 1]
-                i += 2
-            elif args[i] == "--type":
-                if i + 1 >= len(args):
-                    error("usage: --type requires a value")
-                    return 2
-                lib_type = args[i + 1]
-                i += 2
-            elif args[i] == "--include":
-                if i + 1 >= len(args):
-                    error("usage: --include requires a value")
-                    return 2
-                include_dirs = args[i + 1].split(";")
-                i += 2
-            elif args[i] == "--sources":
-                if i + 1 >= len(args):
-                    error("usage: --sources requires a value")
-                    return 2
-                sources = args[i + 1].split(";")
-                i += 2
-            elif args[i] == "--compile-options":
-                if i + 1 >= len(args):
-                    error("usage: --compile-options requires a value")
-                    return 2
-                compile_options = args[i + 1].split(";")
-                i += 2
-            elif args[i] == "--definitions":
-                if i + 1 >= len(args):
-                    error("usage: --definitions requires a value")
-                    return 2
-                definitions = args[i + 1].split(";")
-                i += 2
-            else:
-                if git_url is None:
-                    git_url = args[i]
-                    i += 1
-                else:
-                    error("usage: pycmkr addcpmdep <name> <git_url> [options]")
-                    return 2
-        
-        if not git_url:
-            error("usage: pycmkr addcpmdep <name> <git_url> [options]")
-            return 2
-
-        return _add_cpm_dependency(
-            name,
-            git_url,
-            git_tag,
-            lib_type,
-            include_dirs,
-            sources,
-            compile_options,
-            definitions,
-        )
-
-    compiler = None
-    config_path = None
-    parsed_args: list[str] = []
-    index = 0
-    while index < len(args):
-        arg = args[index]
-        if arg == "--":
-            parsed_args.extend(args[index:])
-            break
-        if arg == "--config":
-            if index + 1 >= len(args) or args[index + 1] == "--":
-                error("usage: --config <path>")
-                return 2
-            config_path = args[index + 1]
-            index += 2
-            continue
-        if arg.startswith("--config="):
-            config_path = arg.split("=", 1)[1]
-            if not config_path:
-                error("usage: --config <path>")
-                return 2
-            index += 1
-            continue
-        if arg == "--cc":
-            if index + 1 >= len(args) or args[index + 1] == "--":
-                error("usage: --cc <compiler>")
-                return 2
-            compiler = args[index + 1]
-            index += 2
-            continue
-        if arg.startswith("--cc="):
-            compiler = arg.split("=", 1)[1]
-            if not compiler:
-                error("usage: --cc <compiler>")
-                return 2
-            index += 1
-            continue
-        parsed_args.append(arg)
-        index += 1
-
-    args = parsed_args
+    status, compiler, config_path, args = _parse_global_options(args)
+    if status != 0:
+        return status
     if args and args[0] == "--":
         args = args[1:]
 
@@ -2497,54 +2758,15 @@ def main() -> int:
                 return 1
             project_name = _infer_project_name(base_dir)
 
-    config_env = os.environ.get("BUILD_CONFIG_FILE")
-    allow_missing_config = command == "init"
-    config_write_path = None
-    config_candidate = None
-    known_configs = [DEFAULT_CONFIG_FILE_NAME]
-    if command == "init" and base_dir and not config_path and not config_env:
-        config_candidate = base_dir / known_configs[0]
-        config_write_path = config_candidate
-    elif config_path:
-        base = base_dir if allow_missing_config and base_dir else Path.cwd()
-        config_candidate, _ = _expand_and_normalize(config_path, base)
-    elif config_env:
-        config_candidate, _ = _expand_and_normalize(config_env, Path.cwd())
-    else:
-        config_candidate = _discover_config_path(Path.cwd(), known_configs)
-
-    if not config_candidate:
-        if allow_missing_config:
-            if base_dir:
-                config_candidate = base_dir / known_configs[0]
-                config_write_path = config_candidate
-        else:
-            error("no build config found; pass --config or set BUILD_CONFIG_FILE")
-            return 2
-
-    if config_candidate:
-        globals()["config_manager"].set_config_path(config_candidate)
-        if config_candidate.exists():
-            result = _apply_config_file(config_candidate)
-            if result != 0:
-                return result
-        else:
-            if allow_missing_config:
-                config_write_path = config_candidate
-            else:
-                error(f"config file {config_candidate} not found")
-                return 2
-
-    _apply_env_overrides()
-    project_root = _resolve_project_root(config_candidate)
-    result = _resolve_config_paths(project_root)
-    if result != 0:
-        return result
+    status, config_write_path = _prepare_config(command, base_dir, config_path)
+    if status != 0:
+        return status
     resolved_config = _resolve_config()
 
-    if command in {"help", "-h", "--help"}:
-        usage()
-        return 0
+    if command == "adddep":
+        return _run_adddep(args)
+    if command == "addcpmdep":
+        return _run_addcpmdep(args)
 
     if command == "init":
         if base_dir is None:
