@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 from pycmkr.cli import (
     BuildConfigManager,
+    ProjectConfig,
     _validate_dependencies,
     _render_cmakelists,
     _add_cpm_dependency,
@@ -33,8 +34,9 @@ def test_validate_dependencies_complex():
     }
     res, validated = _validate_dependencies(deps)
     assert res == 0
-    assert validated["mylib"]["include_dirs"] == ["include", "src"]
-    assert validated["mylib"]["binary_urls"] == {"linux": "url1"}
+    assert validated is not None
+    assert validated["mylib"].get("include_dirs") == ["include", "src"]
+    assert validated["mylib"].get("binary_urls") == {"linux": "url1"}
 
 def test_validate_dependencies_invalid():
     deps = {
@@ -47,14 +49,20 @@ def test_validate_dependencies_invalid():
     assert validated is None
 
 def test_render_cmakelists_cpm(tmp_path):
-    project = {
+    project: ProjectConfig = {
         "name": "TestProj",
         "languages": ["C"],
         "min_cmake": "3.20",
         "c_standard": "11",
+        "cxx_standard": None,
         "main_target": "main",
         "main_sources": ["main.c"],
         "test_targets": [],
+        "include_dirs": [],
+        "definitions": [],
+        "compile_options": [],
+        "link_libraries": [],
+        "extra_cmake_lines": [],
         "dependencies": {
             "fmt": {
                 "git_url": "https://github.com/fmtlib/fmt.git",

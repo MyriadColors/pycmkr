@@ -5,7 +5,6 @@ import glob
 import importlib.metadata
 import json
 import os
-import re
 import shlex
 import shutil
 import subprocess
@@ -13,7 +12,6 @@ import sys
 import sysconfig
 from pathlib import Path
 from typing import (
-    Any,
     Iterable,
     Mapping,
     Optional,
@@ -22,8 +20,8 @@ from typing import (
     TypedDict,
     TypeAlias,
     TypeVar,
-    cast,
 )
+from urllib.parse import urlsplit
 
 
 DEFAULT_BUILD_DIR = Path("build")
@@ -424,7 +422,10 @@ config_manager = BuildConfigManager()
 
 
 def _sanitize_project_name(name: str) -> str:
-    cleaned = re.sub(r"[^A-Za-z0-9_]", "_", name.strip())
+    cleaned = "".join(
+        char if char.isascii() and (char.isalnum() or char == "_") else "_"
+        for char in name.strip()
+    )
     return cleaned or DEFAULT_PROJECT_NAME
 
 
@@ -512,7 +513,7 @@ def _resolve_config(
     }
 
 
-def _validate_non_empty_string(value: Any, field_name: str) -> StringValidationResult:
+def _validate_non_empty_string(value: object, field_name: str) -> StringValidationResult:
     """Validate value is a non-empty string.
 
     Returns (0, stripped_string) if valid, (0, None) if value is None,
@@ -528,7 +529,7 @@ def _validate_non_empty_string(value: Any, field_name: str) -> StringValidationR
 
 
 def _validate_string_list(
-    value: Any, field_name: str, allow_empty: bool = True
+    value: object, field_name: str, allow_empty: bool = True
 ) -> ListValidationResult:
     """Validate value is a list of non-empty strings.
 
@@ -541,8 +542,7 @@ def _validate_string_list(
         error(f"config {field_name} must be a list of strings")
         return (1, None)
     normalized: list[str] = []
-    entries: list[object] = value
-    for entry in entries:
+    for entry in value:
         if not isinstance(entry, str) or not entry.strip():
             error(f"config {field_name} must be a list of non-empty strings")
             return (1, None)
@@ -554,7 +554,7 @@ def _validate_string_list(
 
 
 def _validate_standard(
-    value: Any, field_name: str, allow_none: bool = False
+    value: object, field_name: str, allow_none: bool = False
 ) -> StringValidationResult:
     """Validate C/C++ standard (string, int, or None).
 
@@ -574,7 +574,7 @@ def _validate_standard(
     return (1, None)
 
 
-def _validate_optional_string(value: Any, field_name: str) -> StringValidationResult:
+def _validate_optional_string(value: object, field_name: str) -> StringValidationResult:
     """Validate value is a string (may be empty).
 
     Returns (0, string) if valid, (0, None) if value is None,
@@ -588,7 +588,7 @@ def _validate_optional_string(value: Any, field_name: str) -> StringValidationRe
     return (1, None)
 
 
-def _validate_test_target(entry: Any, index: int) -> TestTargetValidationResult:
+def _validate_test_target(entry: object, index: int) -> TestTargetValidationResult:
     """Validate a single test target entry from config.
 
     Validates entry is dict with 'name' and 'sources' fields.
@@ -599,7 +599,7 @@ def _validate_test_target(entry: Any, index: int) -> TestTargetValidationResult:
     if not isinstance(entry, dict):
         error("config project.test_targets entries must be objects")
         return (1, None)
-    entry_dict = cast(dict[str, Any], entry)
+    entry_dict: dict[str, object] = entry
     name = entry_dict.get("name")
     if not isinstance(name, str) or not name:
         error(f"config project.test_targets[{index}].name must be a non-empty string")
@@ -617,7 +617,7 @@ def _validate_test_target(entry: Any, index: int) -> TestTargetValidationResult:
 
 
 def _validate_dependencies(
-    dependencies: Any,
+    dependencies: object,
 ) -> tuple[int, Optional[dict[str, DependencyConfig]]]:
     if dependencies is None:
         return (0, None)
@@ -625,8 +625,7 @@ def _validate_dependencies(
         error("config project.dependencies must be an object")
         return (1, None)
 
-    # Type narrowing: dependencies is now known to be a dict
-    dependencies_dict = cast(dict[str, Any], dependencies)
+    dependencies_dict: dict[str, object] = dependencies
     normalized: dict[str, DependencyConfig] = {}
     for name, config in dependencies_dict.items():
         if not name:
@@ -636,8 +635,7 @@ def _validate_dependencies(
             error(f"dependency {name} config must be an object")
             return (1, None)
 
-        # Type narrowing: config is now known to be a dict
-        config_dict = cast(dict[str, Any], config)
+        config_dict: dict[str, object] = config
         dep_norm: DependencyConfig = {}
 
         # Strings
@@ -673,14 +671,13 @@ def _validate_dependencies(
             if not isinstance(binary_urls, dict):
                 error(f"dependencies.{name}.binary_urls must be an object")
                 return (1, None)
-            # Type narrowing: binary_urls is now known to be a dict
-            binary_urls_dict = cast(dict[str, Any], binary_urls)
-            norm_urls = {}
-            for k, v in binary_urls_dict.items():
-                if not isinstance(v, str):
+            binary_urls_dict: dict[str, object] = binary_urls
+            norm_urls: dict[str, str] = {}
+            for key, url_value in binary_urls_dict.items():
+                if not isinstance(url_value, str):
                     error(f"dependencies.{name}.binary_urls values must be strings")
                     return (1, None)
-                norm_urls[k] = v
+                norm_urls[key] = url_value
             dep_norm["binary_urls"] = norm_urls
 
         normalized[name] = dep_norm
@@ -689,7 +686,7 @@ def _validate_dependencies(
 
 
 def _apply_string_list_field(
-    project: dict[str, Any],
+    project: Mapping[str, object],
     normalized: ProjectConfigOverrides,
     key: str,
     field_name: str,
@@ -707,7 +704,7 @@ def _apply_string_list_field(
 
 
 def _apply_optional_string_list_field(
-    project: dict[str, Any],
+    project: Mapping[str, object],
     normalized: ProjectConfigOverrides,
     key: str,
     field_name: str,
@@ -719,7 +716,7 @@ def _apply_optional_string_list_field(
         error(f"config {field_name} must be a list of strings")
         return 1
     normalized_list: list[str] = []
-    for entry in cast(list[Any], value):
+    for entry in value:
         result, validated = _validate_optional_string(entry, field_name)
         if result:
             return 1
@@ -729,7 +726,9 @@ def _apply_optional_string_list_field(
     return 0
 
 
-def _apply_build_level_config(data: dict[str, Any], manager: BuildConfigManager) -> int:
+def _apply_build_level_config(
+    data: Mapping[str, object], manager: BuildConfigManager
+) -> int:
     """Validate and apply top-level build configuration fields.
 
     Handles: build_dir, default_test_target, test_targets,
@@ -807,7 +806,9 @@ def _apply_build_level_config(data: dict[str, Any], manager: BuildConfigManager)
     return 0
 
 
-def _validate_and_normalize_project(project: dict[str, Any]) -> ProjectValidationResult:
+def _validate_and_normalize_project(
+    project: Mapping[str, object],
+) -> ProjectValidationResult:
     """Validate and normalize project configuration.
 
     Validates all project fields using helper functions.
@@ -881,8 +882,7 @@ def _validate_and_normalize_project(project: dict[str, Any]) -> ProjectValidatio
             error("config project.test_targets must be a list of objects")
             return (1, {})
         normalized_tests: list[ProjectTestTarget] = []
-        test_targets_list: list[dict[str, Any]] = cast(list[dict[str, Any]], test_targets)
-        for index, entry in enumerate(test_targets_list):
+        for index, entry in enumerate(test_targets):
             result, validated_target = _validate_test_target(entry, index)
             if result or validated_target is None:
                 return (1, {})
@@ -937,7 +937,7 @@ def _apply_config_file(path: Path) -> int:
         error(f"failed to read config file {path}: {exc}")
         return 1
     try:
-        data = json.loads(contents)
+        data: object = json.loads(contents)
     except json.JSONDecodeError as exc:
         error(f"invalid JSON in {path}: {exc}")
         return 1
@@ -945,14 +945,16 @@ def _apply_config_file(path: Path) -> int:
         error(f"config file {path} must contain a JSON object")
         return 1
 
-    # Type narrowing: data is now known to be a dict
-    data_dict = cast(dict[str, Any], data)
+    data_dict: dict[str, object] = data
     result = _apply_build_level_config(data_dict, manager)
     if result:
         return 1
 
     project = data_dict.get("project")
     if project is not None:
+        if not isinstance(project, dict):
+            error(f"config file {path} project must be an object")
+            return 1
         result, normalized = _validate_and_normalize_project(project)
         if result or not normalized:
             return 1
@@ -1370,7 +1372,7 @@ def _render_cmakelists(
             '    message(FATAL_ERROR "Local dependency lookup is Linux-only. Provide a git URL instead.")',
             "  endif()",
             "",
-            '  string(REGEX REPLACE "[^A-Za-z0-9_]" "_" dep_id "${name}")',
+            '  string(MAKE_C_IDENTIFIER "${name}" dep_id)',
             "  find_package(PkgConfig QUIET)",
             "  if(PKG_CONFIG_FOUND)",
             "    pkg_check_modules(${dep_id} QUIET ${name})",
@@ -1444,7 +1446,7 @@ def _render_cmakelists(
             "endfunction()",
             "",
             f"function({fetch_fn} name git_url [git_tag])",
-            '  string(REGEX REPLACE "[^A-Za-z0-9_]" "_" dep_id "${name}")',
+            '  string(MAKE_C_IDENTIFIER "${name}" dep_id)',
             "  include(FetchContent)",
             '  if(DEFINED git_tag AND NOT "${git_tag}" STREQUAL "")',
             "    FetchContent_Declare(",
@@ -1876,6 +1878,24 @@ def _ensure_dependency_file() -> None:
     _write_text_file(path, "\n".join(header) + "\n")
 
 
+def _cmake_call_first_arg(line: str, function: str) -> Optional[str]:
+    """Return the first quoted argument of ``function(...)``, or None.
+
+    Literal prefix parsing; no regular expressions. Callers pass a line that is
+    already stripped of leading whitespace and known not to be a comment.
+    """
+    head = function + "("
+    if not line.startswith(head):
+        return None
+    rest = line[len(head):].lstrip()
+    if not rest.startswith('"'):
+        return None
+    end = rest.find('"', 1)
+    if end < 0:
+        return None
+    return rest[1:end]
+
+
 def _dependency_exists(name: str) -> bool:
     path = _dependency_file_path()
     if not path.exists():
@@ -1885,19 +1905,20 @@ def _dependency_exists(name: str) -> bool:
     except OSError:
         return False
     manager = globals()["config_manager"]
-    escaped_name = _cmake_escape(name)
-    local_pattern = re.compile(
-        rf'^\s*{re.escape(manager.dependency_local_function)}\s*\(\s*"{re.escape(escaped_name)}"\s*\)'
+    functions = (
+        manager.dependency_local_function,
+        manager.dependency_fetch_function,
+        manager.dependency_cpm_function,
     )
-    fetch_pattern = re.compile(
-        rf'^\s*{re.escape(manager.dependency_fetch_function)}\s*\(\s*"{re.escape(escaped_name)}"\s*(,|\))'
-    )
+    candidates = {name, _cmake_escape(name)}
     for line in contents.splitlines():
         stripped = line.strip()
         if not stripped or stripped.startswith("#"):
             continue
-        if local_pattern.search(line) or fetch_pattern.search(line):
-            return True
+        for function in functions:
+            first_arg = _cmake_call_first_arg(stripped, function)
+            if first_arg in candidates:
+                return True
     return False
 
 
@@ -2049,12 +2070,58 @@ def _cmake_escape(value: str) -> str:
     return value
 
 
+def _github_owner_and_repo(path: str) -> Optional[tuple[str, str]]:
+    """Parse ``/<owner>/<repo>[.git]`` into its owner and repository parts."""
+    segments = [segment for segment in path.split("/") if segment]
+    if len(segments) != 2:
+        return None
+    owner, repo = segments
+    if repo.endswith(".git"):
+        repo = repo[:-4]
+    if not owner or not repo:
+        return None
+    return (owner, repo)
+
+
+def _validate_https_git_url(url: str) -> tuple[bool, Optional[str]]:
+    parsed = urlsplit(url)
+    if parsed.scheme != "https" or not parsed.netloc:
+        return (False, "URL must be a valid HTTPS URL")
+    if parsed.query or parsed.fragment:
+        return (False, "URL must not contain a query string or fragment")
+    host = (parsed.hostname or "").lower()
+    if host == "github.com" and _github_owner_and_repo(parsed.path) is None:
+        return (
+            False,
+            "GitHub URL must be in format 'https://github.com/{owner}/{repo}.git'",
+        )
+    return (True, None)
+
+
+def _validate_ssh_git_url(url: str) -> tuple[bool, Optional[str]]:
+    rest = url[len("git@"):]
+    separator = rest.find(":")
+    if separator < 0:
+        return (
+            False,
+            "SSH URL must be in format 'git@host:{owner}/{repo}.git'",
+        )
+    host = rest[:separator].lower()
+    path = rest[separator + 1:]
+    if host == "github.com" and _github_owner_and_repo(path) is None:
+        return (
+            False,
+            "GitHub SSH URL must be in format 'git@github.com:{owner}/{repo}.git'",
+        )
+    return (True, None)
+
+
 def _validate_git_url(url: str) -> tuple[bool, Optional[str]]:
     """Validate git URL for security and format.
 
     Returns (is_valid, error_message). If is_valid is True, error_message is None.
     """
-    dangerous_chars = [";", "#", "{", "}", "`", "&", "|", ">", "<", "\\"]
+    dangerous_chars = [";", "#", "?", "{", "}", "`", "&", "|", ">", "<", "\\"]
     for char in dangerous_chars:
         if char in url:
             return False, f"URL must not contain '{char}'"
@@ -2066,28 +2133,11 @@ def _validate_git_url(url: str) -> tuple[bool, Optional[str]]:
         return False, "URL must use HTTPS, not HTTP"
 
     url_lower = url.lower()
-    if not (url_lower.startswith("https://") or url_lower.startswith("git@")):
-        return False, "URL must start with 'https://' or 'git@'"
-
-    if url_lower.startswith("https://github.com/"):
-        import re
-
-        if not re.match(r"^https://github\.com/[^/]+/[^/]+\.git$", url_lower):
-            return (
-                False,
-                "GitHub URL must be in format 'https://github.com/{owner}/{repo}.git'",
-            )
-
-    if url_lower.startswith("git@github.com:"):
-        import re
-
-        if not re.match(r"^git@github\.com:[^/]+/[^/]+\.git$", url_lower):
-            return (
-                False,
-                "GitHub SSH URL must be in format 'git@github.com:{owner}/{repo}.git'",
-            )
-
-    return True, None
+    if url_lower.startswith("https://"):
+        return _validate_https_git_url(url)
+    if url_lower.startswith("git@"):
+        return _validate_ssh_git_url(url)
+    return False, "URL must start with 'https://' or 'git@'"
 
 
 def _add_dependency(

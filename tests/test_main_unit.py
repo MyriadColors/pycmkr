@@ -44,10 +44,10 @@ def test_apply_config_file_sets_fields(tmp_path):
     assert main.config_manager.dependency_file == Path("deps.cmake")
     assert main.config_manager.dependency_local_function == "local_dep"
     assert main.config_manager.dependency_fetch_function == "fetch_dep"
-    assert main.config_manager.project["name"] == "Demo"
-    assert main.config_manager.project["main_target"] == "demo"
-    assert main.config_manager.project["languages"] == ["CXX"]
-    assert main.config_manager.project["main_sources"] == ["main.cpp"]
+    assert main.config_manager.project.get("name") == "Demo"
+    assert main.config_manager.project.get("main_target") == "demo"
+    assert main.config_manager.project.get("languages") == ["CXX"]
+    assert main.config_manager.project.get("main_sources") == ["main.cpp"]
 
 
 def test_apply_config_file_rejects_invalid_test_targets(tmp_path):
@@ -85,7 +85,7 @@ def test_apply_env_overrides(monkeypatch):
     assert main.config_manager.dependency_file == Path("deps.cmake")
     assert main.config_manager.dependency_local_function == "local_dep"
     assert main.config_manager.dependency_fetch_function == "fetch_dep"
-    assert main.config_manager.project["main_target"] == "app"
+    assert main.config_manager.project.get("main_target") == "app"
 
 
 def test_discover_config_path(tmp_path):
@@ -185,6 +185,26 @@ def test_resolve_dependency_file_rejects_outside(tmp_path):
     assert resolved is None
 
 
+def _resolved_config(
+    build_dir: Path, main_target: str = "app"
+) -> main.ResolvedBuildConfig:
+    project = main._default_project_config()
+    project["main_target"] = main_target
+    return {
+        "project_root": build_dir.parent,
+        "build_dir": build_dir,
+        "default_test_target": None,
+        "test_targets": [],
+        "dependency_file": build_dir.parent / "dependencies.cmake",
+        "dependency_file_cmake": Path("dependencies.cmake"),
+        "dependency_file_cmake_abs": False,
+        "dependency_local_function": "project_add_local_dependency",
+        "dependency_fetch_function": "project_add_fetch_dependency",
+        "dependency_cpm_function": "project_add_cpm_dependency",
+        "project": project,
+    }
+
+
 def test_run_tests_build_and_execute(tmp_path, monkeypatch):
     build_dir = tmp_path / "build"
     build_dir.mkdir()
@@ -206,10 +226,7 @@ def test_run_tests_build_and_execute(tmp_path, monkeypatch):
     monkeypatch.setattr(main, "cmake_build_target", fake_build)
     monkeypatch.setattr(main, "run_cmd", fake_run)
 
-    config = {
-        "build_dir": build_dir,
-        "project": {"main_target": "app"},
-    }
+    config = _resolved_config(build_dir)
 
     result = main.run_tests(config, [target])
 
@@ -219,10 +236,7 @@ def test_run_tests_build_and_execute(tmp_path, monkeypatch):
 
 
 def test_run_executable_missing_exits(tmp_path):
-    config = {
-        "build_dir": tmp_path,
-        "project": {"main_target": "app"},
-    }
+    config = _resolved_config(tmp_path)
 
     result = main.run_executable(config, [])
 
@@ -256,7 +270,7 @@ def test_add_dependency_rejects_newlines():
 
 
 def test_render_cmakelists_includes_dependency_and_project_options():
-    project = {
+    project: main.ProjectConfig = {
         "name": "Demo",
         "languages": ["C", "CXX"],
         "min_cmake": "3.10",
@@ -270,6 +284,7 @@ def test_render_cmakelists_includes_dependency_and_project_options():
         "compile_options": ["-Wall"],
         "link_libraries": ["m"],
         "extra_cmake_lines": ["# extra"],
+        "dependencies": {},
     }
 
     rendered = main._render_cmakelists(
@@ -292,7 +307,8 @@ def test_render_cmakelists_includes_dependency_and_project_options():
 
 
 def test_render_main_source_cpp():
-    project = {"name": "Demo"}
+    project = main._default_project_config()
+    project["name"] = "Demo"
     result = main._render_main_source(project, Path("main.cpp"))
 
     assert "#include <iostream>" in result
@@ -623,19 +639,21 @@ def test_validate_and_normalize_project_valid_all_fields(reset_config_manager):
     }
     code, normalized = main._validate_and_normalize_project(project)
     assert code == 0
-    assert normalized["name"] == "Demo"
-    assert normalized["main_target"] == "demo"
-    assert normalized["languages"] == ["CXX"]
-    assert normalized["main_sources"] == ["main.cpp"]
-    assert normalized["include_dirs"] == ["include"]
-    assert normalized["definitions"] == ["DEBUG"]
-    assert normalized["compile_options"] == ["-Wall"]
-    assert normalized["link_libraries"] == ["m"]
-    assert normalized["min_cmake"] == "3.10"
-    assert normalized["c_standard"] == "23"
-    assert normalized["cxx_standard"] == "20"
-    assert normalized["extra_cmake_lines"] == ["# extra"]
-    assert normalized["test_targets"] == [{"name": "unit", "sources": ["unit.c"]}]
+    assert normalized.get("name") == "Demo"
+    assert normalized.get("main_target") == "demo"
+    assert normalized.get("languages") == ["CXX"]
+    assert normalized.get("main_sources") == ["main.cpp"]
+    assert normalized.get("include_dirs") == ["include"]
+    assert normalized.get("definitions") == ["DEBUG"]
+    assert normalized.get("compile_options") == ["-Wall"]
+    assert normalized.get("link_libraries") == ["m"]
+    assert normalized.get("min_cmake") == "3.10"
+    assert normalized.get("c_standard") == "23"
+    assert normalized.get("cxx_standard") == "20"
+    assert normalized.get("extra_cmake_lines") == ["# extra"]
+    assert normalized.get("test_targets") == [
+        {"name": "unit", "sources": ["unit.c"]}
+    ]
 
 
 def test_validate_and_normalize_project_partial_fields(reset_config_manager):
@@ -647,10 +665,10 @@ def test_validate_and_normalize_project_partial_fields(reset_config_manager):
     }
     code, normalized = main._validate_and_normalize_project(project)
     assert code == 0
-    assert normalized["name"] == "Demo"
-    assert normalized["main_target"] == "demo"
-    assert normalized["languages"] == ["CXX"]
-    assert normalized["main_sources"] == ["main.cpp"]
+    assert normalized.get("name") == "Demo"
+    assert normalized.get("main_target") == "demo"
+    assert normalized.get("languages") == ["CXX"]
+    assert normalized.get("main_sources") == ["main.cpp"]
     assert "include_dirs" not in normalized or normalized.get("include_dirs") is None
 
 
@@ -703,7 +721,7 @@ def test_validate_and_normalize_project_extra_cmake_lines_allow_empty(
     }
     code, normalized = main._validate_and_normalize_project(project)
     assert code == 0
-    assert normalized["extra_cmake_lines"] == [""]
+    assert normalized.get("extra_cmake_lines") == [""]
 
 
 def test_cmake_escape_escapes_dangerous_characters():
@@ -735,6 +753,7 @@ def test_validate_git_url_accepts_valid_ssh():
 def test_validate_git_url_rejects_http():
     is_valid, error_msg = main._validate_git_url("http://github.com/user/repo.git")
     assert is_valid is False
+    assert error_msg is not None
     assert "HTTPS" in error_msg
 
 
@@ -743,6 +762,7 @@ def test_validate_git_url_rejects_semicolon():
         "https://github.com/user/repo.git;rm -rf /"
     )
     assert is_valid is False
+    assert error_msg is not None
     assert ";" in error_msg
 
 
@@ -751,7 +771,17 @@ def test_validate_git_url_rejects_hash():
         "https://github.com/user/repo.git#evil"
     )
     assert is_valid is False
+    assert error_msg is not None
     assert "#" in error_msg
+
+
+def test_validate_git_url_rejects_query_string():
+    is_valid, error_msg = main._validate_git_url(
+        "https://github.com/user/repo.git?ref=main"
+    )
+    assert is_valid is False
+    assert error_msg is not None
+    assert "?" in error_msg
 
 
 def test_validate_git_url_rejects_braces():
@@ -759,6 +789,7 @@ def test_validate_git_url_rejects_braces():
         "https://github.com/user/repo.git${CMD}"
     )
     assert is_valid is False
+    assert error_msg is not None
     assert "{" in error_msg or "variable expansion" in error_msg
 
 
@@ -767,18 +798,27 @@ def test_validate_git_url_rejects_backticks():
         "https://github.com/user/repo.git`cmd`"
     )
     assert is_valid is False
+    assert error_msg is not None
     assert "`" in error_msg
 
 
 def test_validate_git_url_rejects_pipe():
     is_valid, error_msg = main._validate_git_url("https://github.com/user/repo.git|cmd")
     assert is_valid is False
+    assert error_msg is not None
     assert "|" in error_msg
 
 
-def test_validate_git_url_rejects_github_url_without_git():
+def test_validate_git_url_accepts_github_url_without_git():
     is_valid, error_msg = main._validate_git_url("https://github.com/user/repo")
+    assert is_valid is True
+    assert error_msg is None
+
+
+def test_validate_git_url_rejects_malformed_github_path():
+    is_valid, error_msg = main._validate_git_url("https://github.com/user")
     assert is_valid is False
+    assert error_msg is not None
     assert "format" in error_msg.lower()
 
 
@@ -788,7 +828,7 @@ def test_add_dependency_rejects_malformed_url(tmp_path):
     main.config_manager.set_dependency_file(tmp_path / "dependencies.cmake")
     main.config_manager.set_dependency_fetch_function("fetch_dep")
 
-    result = main._add_dependency("test", "https://github.com/user/repo")
+    result = main._add_dependency("test", "https://github.com/user")
     assert result == 2
 
 
@@ -829,7 +869,7 @@ def test_add_dependency_rejects_tag_with_quote():
 
 
 def test_render_cmakelists_fetch_function_with_tag():
-    project = {
+    project: main.ProjectConfig = {
         "name": "Demo",
         "languages": ["C"],
         "min_cmake": "3.20",
@@ -841,6 +881,9 @@ def test_render_cmakelists_fetch_function_with_tag():
         "compile_options": [],
         "link_libraries": [],
         "extra_cmake_lines": [],
+        "c_standard": None,
+        "cxx_standard": None,
+        "dependencies": {},
     }
 
     rendered = main._render_cmakelists(
