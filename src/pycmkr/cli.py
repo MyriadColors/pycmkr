@@ -541,8 +541,9 @@ def _validate_string_list(
         error(f"config {field_name} must be a list of strings")
         return (1, None)
     normalized: list[str] = []
-    for entry in cast(list[str], value):
-        if not entry.strip():
+    entries: list[object] = value
+    for entry in entries:
+        if not isinstance(entry, str) or not entry.strip():
             error(f"config {field_name} must be a list of non-empty strings")
             return (1, None)
         normalized.append(entry)
