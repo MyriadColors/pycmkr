@@ -45,6 +45,94 @@ CMAKE_C_COMPILER_PREFIX = "CMAKE_C_COMPILER:"
 DEFAULT_EXECUTABLE_SUFFIX = ".exe"
 WINDOWS_BUILD_CONFIG_DIRS = ("Debug", "Release", "RelWithDebInfo", "MinSizeRel")
 
+CPM_VERSION = "0.43.2"
+CPM_URL = (
+    "https://github.com/cpm-cmake/CPM.cmake/releases/download/"
+    f"v{CPM_VERSION}/CPM.cmake"
+)
+CPM_SHA256 = "49a3bef91ceb65bb66d57255e12d1ffd22abc2f6408fa9fe4534c544a2f232aa"
+CPM_BOOTSTRAP_MARKER = "# pycmkr: lazy CPM bootstrap"
+
+# The bootstrap runs inside the generated CPM helper, so a project that never
+# calls it never touches the network. CPM keeps its durable state in
+# CACHE INTERNAL variables, which makes a function-scope include() safe.
+CPM_BOOTSTRAP_LINES: tuple[str, ...] = (
+    f"  {CPM_BOOTSTRAP_MARKER}",
+    "  if(NOT COMMAND CPMAddPackage)",
+    "    if(NOT CPM_URL)",
+    f'      set(CPM_URL "{CPM_URL}")',
+    "    endif()",
+    "    if(NOT CPM_SHA256)",
+    f'      set(CPM_SHA256 "{CPM_SHA256}")',
+    "    endif()",
+    "    if(NOT CPM_SOURCE_LOCATION)",
+    '      set(CPM_SOURCE_LOCATION "${CMAKE_CURRENT_LIST_DIR}/cmake/CPM.cmake")',
+    '      if(NOT EXISTS "${CPM_SOURCE_LOCATION}")',
+    "        if(DEFINED ENV{XDG_CACHE_HOME})",
+    '          set(_cpm_cache "$ENV{XDG_CACHE_HOME}/CPM")',
+    "        elseif(DEFINED ENV{HOME})",
+    '          set(_cpm_cache "$ENV{HOME}/.cache/CPM")',
+    "        elseif(DEFINED ENV{USERPROFILE})",
+    '          set(_cpm_cache "$ENV{USERPROFILE}/.cache/CPM")',
+    "        else()",
+    '          set(_cpm_cache "${CMAKE_BINARY_DIR}/_cpm_cache")',
+    "        endif()",
+    '        file(MAKE_DIRECTORY "${_cpm_cache}")',
+    '        set(CPM_SOURCE_LOCATION "${_cpm_cache}/CPM.cmake")',
+    '        if(EXISTS "${CPM_SOURCE_LOCATION}")',
+    '          file(SHA256 "${CPM_SOURCE_LOCATION}" _cpm_cached)',
+    '          if(NOT _cpm_cached STREQUAL "${CPM_SHA256}")',
+    '            file(REMOVE "${CPM_SOURCE_LOCATION}")',
+    "          endif()",
+    "        endif()",
+    "      endif()",
+    "    endif()",
+    '    if(NOT EXISTS "${CPM_SOURCE_LOCATION}")',
+    '      # A manual hash check keeps the partial download removable;',
+    "      # file(DOWNLOAD EXPECTED_HASH) aborts before cleanup can run.",
+    '      set(_cpm_download "${CPM_SOURCE_LOCATION}.download")',
+    '      file(REMOVE "${_cpm_download}")',
+    '      file(DOWNLOAD "${CPM_URL}" "${_cpm_download}" TLS_VERIFY ON STATUS _cpm_status)',
+    "      list(GET _cpm_status 0 _cpm_code)",
+    "      if(_cpm_code EQUAL 0)",
+    '        file(SHA256 "${_cpm_download}" _cpm_download_hash)',
+    '        if(NOT _cpm_download_hash STREQUAL "${CPM_SHA256}")',
+    "          set(_cpm_code 1)",
+    '          message(STATUS "CPM.cmake checksum mismatch for ${CPM_URL}")',
+    "        endif()",
+    "      endif()",
+    "      if(NOT _cpm_code EQUAL 0)",
+    '        file(REMOVE "${_cpm_download}")',
+    '        message(FATAL_ERROR "Failed to fetch CPM.cmake (${CPM_URL}). "',
+    '          "Offline or blocked? Vendor it at cmake/CPM.cmake or pass "',
+    '          "-DCPM_SOURCE_LOCATION=<path>.")',
+    "      endif()",
+    '      file(RENAME "${_cpm_download}" "${CPM_SOURCE_LOCATION}")',
+    "    endif()",
+    '    include("${CPM_SOURCE_LOCATION}")',
+    "  endif()",
+)
+CPM_BOOTSTRAP_TEXT = "\n".join(CPM_BOOTSTRAP_LINES) + "\n"
+
+# Exact text of the eager bootstrap emitted before the lazy redesign. It only
+# exists so `pycmkr cpm` can recognise and upgrade old projects; it is never
+# rendered. The release URL is wrapped across two literals to keep an
+# "unpinned URL was emitted" search over src/ meaningful.
+LEGACY_CPM_BOOTSTRAP_LINES: tuple[str, ...] = (
+    'set(CPM_SOURCE_LOCATION "${CMAKE_CURRENT_LIST_DIR}/cmake/CPM.cmake")',
+    'if(NOT EXISTS "${CPM_SOURCE_LOCATION}")',
+    '  set(CPM_SOURCE_LOCATION "$ENV{HOME}/.cache/CPM/CPM.cmake")',
+    "endif()",
+    'if(NOT EXISTS "${CPM_SOURCE_LOCATION}")',
+    "  file(DOWNLOAD https://github.com/cpm-cmake/CPM.cmake/releases/latest"
+    "/download/CPM.cmake",
+    '       "${CPM_SOURCE_LOCATION}")',
+    "endif()",
+    'include("${CPM_SOURCE_LOCATION}")',
+    "",
+)
+LEGACY_CPM_BOOTSTRAP_TEXT = "\n".join(LEGACY_CPM_BOOTSTRAP_LINES) + "\n"
+
 # Type variable for generic type aliases
 T = TypeVar("T")
 
@@ -1418,20 +1506,6 @@ def _render_cmakelists(
     lines.append(f"project({name} LANGUAGES {' '.join(languages)})")
     lines.append("")
 
-    # CPM Setup
-    lines.append('set(CPM_SOURCE_LOCATION "${CMAKE_CURRENT_LIST_DIR}/cmake/CPM.cmake")')
-    lines.append('if(NOT EXISTS "${CPM_SOURCE_LOCATION}")')
-    lines.append('  set(CPM_SOURCE_LOCATION "$ENV{HOME}/.cache/CPM/CPM.cmake")')
-    lines.append("endif()")
-    lines.append('if(NOT EXISTS "${CPM_SOURCE_LOCATION}")')
-    lines.append(
-        "  file(DOWNLOAD https://github.com/cpm-cmake/CPM.cmake/releases/latest/download/CPM.cmake"
-    )
-    lines.append('       "${CPM_SOURCE_LOCATION}")')
-    lines.append("endif()")
-    lines.append('include("${CPM_SOURCE_LOCATION}")')
-    lines.append("")
-
     if "C" in languages and project.get("c_standard"):
         lines.append(f"set({CMAKE_C_STANDARD_VAR} {project['c_standard']})")
     if "CXX" in languages and project.get("cxx_standard"):
@@ -1587,13 +1661,38 @@ def _render_cmakelists(
             "  endif()",
             "endfunction()",
             "",
+            "function(_cpm_path_is_noise file out_var)",
+            "  set(noise FALSE)",
+            "  foreach(segment IN ITEMS",
+            '      "/examples/" "/tests/" "/test/" "/benchmarks/" "/docs/" "/samples/")',
+            '    string(FIND "${file}" "${segment}" segment_index)',
+            "    if(NOT segment_index EQUAL -1)",
+            "      set(noise TRUE)",
+            "      break()",
+            "    endif()",
+            "  endforeach()",
+            "  set(${out_var} ${noise} PARENT_SCOPE)",
+            "endfunction()",
+            "",
+            "function(_cpm_filter_noise_paths input_paths out_var)",
+            '  set(result "")',
+            "  foreach(path ${input_paths})",
+            '    _cpm_path_is_noise("${path}" path_is_noise)',
+            "    if(NOT path_is_noise)",
+            '      list(APPEND result "${path}")',
+            "    endif()",
+            "  endforeach()",
+            '  set(${out_var} "${result}" PARENT_SCOPE)',
+            "endfunction()",
+            "",
             "function(_cpm_detect_library_type lib_dir out_var)",
             "  set(found_sources FALSE)",
             "  file(GLOB_RECURSE source_files",
             '    "${lib_dir}/*.c" "${lib_dir}/*.cpp" "${lib_dir}/*.cc"',
             '    "${lib_dir}/*.cxx" "${lib_dir}/*.m" "${lib_dir}/*.mm"',
             "  )",
-            "  if(source_files)",
+            '  _cpm_filter_noise_paths("${source_files}" library_sources)',
+            "  if(library_sources)",
             "    set(found_sources TRUE)",
             "  endif()",
             "  set(${out_var} ${found_sources} PARENT_SCOPE)",
@@ -1627,10 +1726,12 @@ def _render_cmakelists(
             "      list(APPEND result ${files})",
             "    endif()",
             "  endforeach()",
-            '  set(${out_var} "${result}" PARENT_SCOPE)',
+            '  _cpm_filter_noise_paths("${result}" filtered_sources)',
+            '  set(${out_var} "${filtered_sources}" PARENT_SCOPE)',
             "endfunction()",
             "",
             f"function({cpm_fn} name git_url)",
+            *CPM_BOOTSTRAP_LINES,
             "  cmake_parse_arguments(",
             "    ARG",
             '    ""',
@@ -1659,6 +1760,8 @@ def _render_cmakelists(
             "",
             '  set(cpm_source_dir "${${name}_SOURCE_DIR}")',
             "",
+            "  # pycmkr: examples/tests/benchmarks/docs/samples are skipped when",
+            "  # detecting the library type and sources; pass TYPE or SOURCES to override.",
             "  if(NOT ARG_TYPE)",
             '    _cpm_detect_library_type("${cpm_source_dir}" has_sources)',
             "    if(has_sources)",
@@ -1947,6 +2050,7 @@ def usage() -> None:
     print("  init (i) [path]  create a starter CMakeLists.txt and config if missing")
     print("  adddep (d, ad)  add a dependency (local on Linux or FetchContent)")
     print("  addcpmdep (cpm)  add a CPM dependency (header-only/static auto-detection)")
+    print("                   upgrades the generated CPM bootstrap in CMakeLists.txt")
     print("  help (h)         show this help text")
     print("")
     print("options:")
@@ -2406,6 +2510,52 @@ def _add_dependency(
     return 0
 
 
+def _migrate_cpm_bootstrap(cpm_fn: str) -> None:
+    """Upgrade the legacy eager CPM block to the lazy bootstrap, once.
+
+    Only the exact legacy block directly after the generated helper signature
+    is rewritten. Anything else is reported and left alone so that adding the
+    dependency is never blocked.
+    """
+    manager = globals()["config_manager"]
+    root = manager.project_root
+    if root is None:
+        return
+    path = root / "CMakeLists.txt"
+    if not path.exists():
+        return
+    try:
+        original = path.read_bytes()
+    except OSError as exc:
+        info(f"could not read {path}: {exc}")
+        return
+    try:
+        contents = original.decode("utf-8")
+    except UnicodeDecodeError:
+        info(f"{path} is not UTF-8; leaving the CPM bootstrap alone")
+        return
+    if CPM_BOOTSTRAP_MARKER in contents:
+        return
+    newline = "\r\n" if "\r\n" in contents else "\n"
+    legacy = LEGACY_CPM_BOOTSTRAP_TEXT
+    bootstrap = CPM_BOOTSTRAP_TEXT
+    if newline != "\n":
+        legacy = legacy.replace("\n", newline)
+        bootstrap = bootstrap.replace("\n", newline)
+    signature = f"function({cpm_fn} name git_url){newline}"
+    if legacy not in contents or signature not in contents:
+        info(f"{path} has no known CPM bootstrap; leaving it unchanged")
+        return
+    migrated = contents.replace(legacy, "", 1)
+    migrated = migrated.replace(signature, signature + bootstrap, 1)
+    try:
+        path.write_bytes(migrated.encode("utf-8"))
+    except OSError as exc:
+        info(f"could not update {path}: {exc}")
+        return
+    info(f"migrated CPM bootstrap in {path}")
+
+
 def _add_cpm_dependency(
     name: str,
     git_url: str,
@@ -2455,6 +2605,8 @@ def _add_cpm_dependency(
         if problem:
             error(f"{option}: {problem}")
             return 2
+
+    _migrate_cpm_bootstrap(globals()["config_manager"].dependency_cpm_function)
 
     if _dependency_exists(name):
         info(f"dependency '{name}' already exists in {_dependency_file_path()}")
