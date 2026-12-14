@@ -103,6 +103,11 @@ def validate_test_target(entry: object, index: int) -> TestTargetValidationResul
 def validate_dependencies(
     dependencies: object,
 ) -> tuple[int, Optional[dict[str, DependencyConfig]]]:
+    """Validate the init-time `project.dependencies` schema.
+
+    These entries are only read by ``init``, which writes them into
+    ``dependencies.cmake``; the manifest owns the dependency list afterwards.
+    """
     if dependencies is None:
         return (0, None)
     if not isinstance(dependencies, dict):

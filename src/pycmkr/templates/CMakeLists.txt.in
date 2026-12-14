@@ -283,7 +283,6 @@ function(@CPM_FN@ name git_url)
   endif()
 endfunction()
 
-@DEPENDENCY_CALLS@
 include("@DEPENDENCY_INCLUDE@" OPTIONAL)
 
 @PROJECT_OPTION_BLOCKS@

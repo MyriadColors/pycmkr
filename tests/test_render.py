@@ -82,20 +82,7 @@ def test_render_cmakelists_fetch_function_with_tag():
     assert "GIT_TAG HEAD" in rendered
 
 
-def test_render_cmakelists_escapes_dependency_values():
-    project = default_project_config()
-    project["dependencies"] = {
-        "fmt": {"git_url": "https://github.com/fmtlib/fmt.git", "git_tag": 'v1"0'}
-    }
-
-    rendered = render_cmakelists(
-        project, Path("deps.cmake"), False, "local_dep", "fetch_dep", "cpm_dep"
-    )
-
-    assert 'GIT_TAG "v1\\"0"' in rendered
-
-
-def test_render_cmakelists_cpm(tmp_path):
+def test_render_cmakelists_leaves_dependencies_to_the_manifest():
     project: ProjectConfig = {
         "name": "TestProj",
         "languages": ["C"],
@@ -127,9 +114,8 @@ def test_render_cmakelists_cpm(tmp_path):
     )
     assert 'include("${CPM_SOURCE_LOCATION}")' in output
     assert "function(cpm_fn name git_url)" in output
-    assert (
-        'cpm_fn("fmt" "https://github.com/fmtlib/fmt.git" GIT_TAG "10.0.0")' in output
-    )
+    assert 'include("${CMAKE_SOURCE_DIR}/deps.cmake" OPTIONAL)' in output
+    assert 'cpm_fn("fmt"' not in output
 
 
 def _render_default(cpm_fn: str = "project_add_cpm_dependency") -> str:

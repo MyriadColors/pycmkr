@@ -7,8 +7,66 @@ from pathlib import Path
 from pycmkr import cli, deps
 from pycmkr.config import BuildConfigManager
 from pycmkr.constants import CPM_BOOTSTRAP_MARKER
-from pycmkr.deps import add_cpm_dependency, add_dependency, dependency_exists
+from pycmkr.deps import (
+    add_cpm_dependency,
+    add_dependency,
+    dependency_call_line,
+    dependency_exists,
+    ensure_dependency_file,
+    manifest_header,
+)
 from support import make_manager
+
+
+def test_manifest_header_is_the_created_file(tmp_path):
+    manager = make_manager(tmp_path, tmp_path / "dependencies.cmake")
+
+    assert ensure_dependency_file(manager) == 0
+    contents = (tmp_path / "dependencies.cmake").read_text(encoding="utf-8")
+
+    assert contents == "\n".join(manifest_header(manager)) + "\n"
+
+
+def test_dependency_call_line_escapes_values():
+    line = dependency_call_line(
+        "fmt",
+        "https://github.com/fmtlib/fmt.git",
+        {"git_tag": 'v1"0', "include_dirs": ["inc;lude"]},
+        "project_add_cpm_dependency",
+    )
+
+    assert line == (
+        'project_add_cpm_dependency("fmt" "https://github.com/fmtlib/fmt.git" '
+        'GIT_TAG "v1\\"0" INCLUDE_DIRS "inc\\;lude")'
+    )
+
+
+def test_dependency_call_line_matches_cpm_append(tmp_path):
+    dependency_file = tmp_path / "dependencies.cmake"
+    manager = make_manager(tmp_path, dependency_file)
+    url = "https://github.com/fmtlib/fmt.git"
+
+    assert (
+        add_cpm_dependency(
+            manager,
+            "fmt",
+            url,
+            git_tag="10.0.0",
+            lib_type="static",
+            include_dirs=["include"],
+        )
+        == 0
+    )
+
+    appended = dependency_file.read_text(encoding="utf-8").splitlines()[-1]
+    expected = dependency_call_line(
+        "fmt",
+        url,
+        {"git_tag": "10.0.0", "type": "static", "include_dirs": ["include"]},
+        "project_add_cpm_dependency",
+    )
+
+    assert appended == expected
 
 
 def test_dependency_exists_ignores_comments_and_matches(tmp_path):

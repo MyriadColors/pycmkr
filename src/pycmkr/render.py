@@ -13,7 +13,6 @@ from .constants import (
 )
 from .paths import cmake_path
 from .types import ProjectConfig
-from .validators import cmake_escape
 
 TEMPLATE_PACKAGE = "pycmkr"
 TEMPLATE_DIRECTORY = "templates"
@@ -114,51 +113,6 @@ def _executable_lines(project: ProjectConfig) -> list[str]:
     return lines
 
 
-def _dependency_call_lines(project: ProjectConfig, cpm_fn: str) -> list[str]:
-    dependencies = project.get("dependencies", {})
-    if not dependencies:
-        return []
-    lines = ["# Dependencies from config"]
-    for dep_name, dep_config in dependencies.items():
-        git_url = dep_config.get("git_url")
-        if not git_url:
-            continue
-
-        cmd = [f'{cpm_fn}("{cmake_escape(dep_name)}" "{cmake_escape(git_url)}"']
-
-        git_tag = dep_config.get("git_tag")
-        if git_tag is not None:
-            cmd.append(f'GIT_TAG "{cmake_escape(git_tag)}"')
-
-        lib_type = dep_config.get("type")
-        if lib_type is not None:
-            cmd.append(f'TYPE "{cmake_escape(lib_type)}"')
-
-        include_dirs = dep_config.get("include_dirs")
-        if include_dirs is not None:
-            dirs = ";".join(cmake_escape(entry) for entry in include_dirs)
-            cmd.append(f'INCLUDE_DIRS "{dirs}"')
-
-        sources = dep_config.get("sources")
-        if sources is not None:
-            srcs = ";".join(cmake_escape(entry) for entry in sources)
-            cmd.append(f'SOURCES "{srcs}"')
-
-        compile_options = dep_config.get("compile_options")
-        if compile_options is not None:
-            opts = ";".join(cmake_escape(entry) for entry in compile_options)
-            cmd.append(f'COMPILE_OPTIONS "{opts}"')
-
-        definitions = dep_config.get("definitions")
-        if definitions is not None:
-            defs = ";".join(cmake_escape(entry) for entry in definitions)
-            cmd.append(f'DEFINITIONS "{defs}"')
-
-        lines.append(" ".join(cmd) + ")")
-    lines.append("")
-    return lines
-
-
 def _project_option_lines(project: ProjectConfig) -> list[str]:
     include_dirs = project.get("include_dirs") or []
     definitions = project.get("definitions") or []
@@ -238,7 +192,6 @@ def render_cmakelists(
         "@EXECUTABLES@": _executable_lines(project),
         "@TARGET_NAMES@": [f"  {name}" for name in target_names],
         "@CPM_BOOTSTRAP@": render_cpm_bootstrap().splitlines(),
-        "@DEPENDENCY_CALLS@": _dependency_call_lines(project, cpm_fn),
         "@PROJECT_OPTION_BLOCKS@": _project_option_lines(project),
         "@EXTRA_LINES@": list(project.get("extra_cmake_lines") or []),
     }

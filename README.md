@@ -205,6 +205,16 @@ Relative paths like `build_dir` and `dependency_file` are resolved against that
 root. The `dependency_file` path must resolve within the project root; absolute
 paths are allowed only if they stay within the root after normalization.
 
+### Dependencies
+
+Dependency helper calls live in `dependencies.cmake`, not in `CMakeLists.txt`:
+the generated `CMakeLists.txt` defines the helpers and ends with
+`include("<dependency_file>" OPTIONAL)`. `project.dependencies` is read at
+**init time**: `init` translates each entry into a call in the manifest. After
+that, the manifest is authoritative — use `pycmkr adddep` / `pycmkr cpm` (they
+append to it) or edit it directly. Changing `project.dependencies` after `init`
+has no effect.
+
 ### Project Fields Used by `init`
 
 - `project.name`: CMake project name

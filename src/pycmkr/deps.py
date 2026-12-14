@@ -19,6 +19,7 @@ from .render import (
     render_cpm_bootstrap,
     render_cpm_helper_signature,
 )
+from .types import DependencyConfig
 from .validators import (
     ALLOWED_DEPENDENCY_TYPES,
     cli_token_problem,
@@ -30,11 +31,9 @@ def dependency_file_path(manager: BuildConfigManager) -> Path:
     return manager.dependency_file_resolved or manager.dependency_file
 
 
-def ensure_dependency_file(manager: BuildConfigManager) -> int:
-    path = dependency_file_path(manager)
-    if path.exists():
-        return 0
-    header = [
+def manifest_header(manager: BuildConfigManager) -> list[str]:
+    """Header shared by every manifest pycmkr creates."""
+    return [
         "# This file is managed by pycmkr (adddep, cpm).",
         "# Add custom dependencies with the helpers below.",
         "#",
@@ -44,7 +43,53 @@ def ensure_dependency_file(manager: BuildConfigManager) -> int:
         f'#   {manager.dependency_cpm_function}("nlohmann_json" "https://github.com/nlohmann/json.git" GIT_TAG "v3.11.2")',
         "",
     ]
-    return write_text_file(path, "\n".join(header) + "\n")
+
+
+def dependency_call_line(
+    dep_name: str,
+    git_url: str,
+    dep_config: DependencyConfig,
+    cpm_fn: str,
+) -> str:
+    """Render one CPM helper call, shared by ``cpm`` and init-generated manifests."""
+    cmd = [f'{cpm_fn}("{cmake_escape(dep_name)}" "{cmake_escape(git_url)}"']
+
+    git_tag = dep_config.get("git_tag")
+    if git_tag is not None:
+        cmd.append(f'GIT_TAG "{cmake_escape(git_tag)}"')
+
+    lib_type = dep_config.get("type")
+    if lib_type is not None:
+        cmd.append(f'TYPE "{cmake_escape(lib_type)}"')
+
+    include_dirs = dep_config.get("include_dirs")
+    if include_dirs is not None:
+        dirs = ";".join(cmake_escape(entry) for entry in include_dirs)
+        cmd.append(f'INCLUDE_DIRS "{dirs}"')
+
+    sources = dep_config.get("sources")
+    if sources is not None:
+        srcs = ";".join(cmake_escape(entry) for entry in sources)
+        cmd.append(f'SOURCES "{srcs}"')
+
+    compile_options = dep_config.get("compile_options")
+    if compile_options is not None:
+        opts = ";".join(cmake_escape(entry) for entry in compile_options)
+        cmd.append(f'COMPILE_OPTIONS "{opts}"')
+
+    definitions = dep_config.get("definitions")
+    if definitions is not None:
+        defs = ";".join(cmake_escape(entry) for entry in definitions)
+        cmd.append(f'DEFINITIONS "{defs}"')
+
+    return " ".join(cmd) + ")"
+
+
+def ensure_dependency_file(manager: BuildConfigManager) -> int:
+    path = dependency_file_path(manager)
+    if path.exists():
+        return 0
+    return write_text_file(path, "\n".join(manifest_header(manager)) + "\n")
 
 
 def cmake_call_first_arg(line: str, function: str) -> Optional[str]:
@@ -271,21 +316,22 @@ def add_cpm_dependency(
         return result
 
     path = dependency_file_path(manager)
-    args = [f'"{cmake_escape(name)}"', f'"{cmake_escape(git_url)}"']
+    dep_config: DependencyConfig = {"git_url": git_url}
     if git_tag:
-        args.append(f'GIT_TAG "{cmake_escape(git_tag)}"')
+        dep_config["git_tag"] = git_tag
     if lib_type:
-        args.append(f'TYPE "{cmake_escape(lib_type)}"')
-    for option, values in (
-        ("INCLUDE_DIRS", include_dirs),
-        ("SOURCES", sources),
-        ("COMPILE_OPTIONS", compile_options),
-        ("DEFINITIONS", definitions),
-    ):
-        if values:
-            joined = ";".join(cmake_escape(value) for value in values)
-            args.append(f'{option} "{joined}"')
-    line = f"{manager.dependency_cpm_function}({' '.join(args)})"
+        dep_config["type"] = lib_type
+    if include_dirs:
+        dep_config["include_dirs"] = include_dirs
+    if sources:
+        dep_config["sources"] = sources
+    if compile_options:
+        dep_config["compile_options"] = compile_options
+    if definitions:
+        dep_config["definitions"] = definitions
+    line = dependency_call_line(
+        name, git_url, dep_config, manager.dependency_cpm_function
+    )
 
     result = append_line(path, line)
     if result != 0:

@@ -7,10 +7,20 @@ from typing import Optional
 from .config import BuildConfigManager, config_for_write, sanitize_project_name
 from .constants import DEFAULT_MAIN_SOURCE, DEFAULT_PROJECT_NAME
 from .console import info
-from .files import write_text_file
+from .deps import (
+    dependency_call_line,
+    dependency_file_path,
+    ensure_dependency_file,
+)
+from .files import append_line, write_text_file
 from .paths import realpath_with_missing
 from .render import render_cmakelists, render_main_source
-from .types import ProjectConfigOverrides, ResolvedBuildConfig, WriteConfig
+from .types import (
+    ProjectConfig,
+    ProjectConfigOverrides,
+    ResolvedBuildConfig,
+    WriteConfig,
+)
 from .validation import validate_renderable_values
 
 
@@ -45,6 +55,28 @@ def confirm_init_root(root_dir: Path) -> bool:
 def infer_project_name(base_dir: Path) -> str:
     name = base_dir.name or DEFAULT_PROJECT_NAME
     return name
+
+
+def _write_config_dependencies(
+    manager: BuildConfigManager, project: ProjectConfig
+) -> int:
+    """Translate init-time config dependencies into the manifest, once."""
+    manifest_path = dependency_file_path(manager)
+    if manifest_path.exists():
+        return 0
+    if ensure_dependency_file(manager) != 0:
+        return 1
+    for dep_name, dep_config in project["dependencies"].items():
+        git_url = dep_config.get("git_url")
+        if not git_url:
+            continue
+        line = dependency_call_line(
+            dep_name, git_url, dep_config, manager.dependency_cpm_function
+        )
+        if append_line(manifest_path, line) != 0:
+            return 1
+    info(f"created {manifest_path}")
+    return 0
 
 
 def init_project(
@@ -83,6 +115,13 @@ def init_project(
 
     cmake_path = base_dir / "CMakeLists.txt"
     if not cmake_path.exists():
+        manifest_path = dependency_file_path(manager)
+        manifest_missing = not manifest_path.exists()
+        result = _write_config_dependencies(manager, project)
+        if result != 0:
+            return result
+        if manifest_missing:
+            created_any = True
         result = write_text_file(
             cmake_path,
             render_cmakelists(

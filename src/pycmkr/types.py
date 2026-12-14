@@ -27,6 +27,9 @@ class DependencyConfig(TypedDict, total=False):
     include_subdir: str
 
 
+# `dependencies` is an init-time input: init translates each entry into a call
+# in dependencies.cmake. The manifest is authoritative after init; use
+# `pycmkr adddep` / `pycmkr cpm` or edit the manifest directly.
 class ProjectConfig(TypedDict):
     name: str
     languages: list[str]
